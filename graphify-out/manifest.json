@@ -1,0 +1,117 @@
+{
+  "backend/Restaurant.Api.Tests/CoreRulesTests.cs": {
+    "mtime": 1795030880.6335356,
+    "seen": 1795035213.211755,
+    "ast_hash": "fcfeff63391bc5f6f25ac3d4c3672c8f",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api.Tests/Restaurant.Api.Tests.csproj": {
+    "mtime": 1792950652.9843843,
+    "seen": 1795023244.223316,
+    "ast_hash": "cec51f80ac04a995e9f4bd15188a2e12",
+    "semantic_hash": "cec51f80ac04a995e9f4bd15188a2e12"
+  },
+  "backend/Restaurant.Api/Program.cs": {
+    "mtime": 1795035175.4767492,
+    "seen": 1795035213.211863,
+    "ast_hash": "3a7b474358281336d3f868ac280f4dfa",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Restaurant.Api.csproj": {
+    "mtime": 1792949926.7092752,
+    "seen": 1795023244.223499,
+    "ast_hash": "b95fa76ab882f340fa426dcb84f3291f",
+    "semantic_hash": "b95fa76ab882f340fa426dcb84f3291f"
+  },
+  "backend/Restaurant.Api/appsettings.json": {
+    "mtime": 1792949926.7122753,
+    "seen": 1795023244.2235801,
+    "ast_hash": "732f4d75514e890746f0170256ed9654",
+    "semantic_hash": "732f4d75514e890746f0170256ed9654",
+    "ast_empty": true
+  },
+  "docker-compose.yml": {
+    "mtime": 1792949926.6992753,
+    "seen": 1795023244.2235858,
+    "ast_hash": "a7ef4162e2dda47b24db9835badbf3f4",
+    "semantic_hash": "a7ef4162e2dda47b24db9835badbf3f4"
+  },
+  "frontend/package.json": {
+    "mtime": 1792950384.957002,
+    "seen": 1795023244.2236536,
+    "ast_hash": "a06b7960d4e37bed1f04a2e49ce8639e",
+    "semantic_hash": "a06b7960d4e37bed1f04a2e49ce8639e"
+  },
+  "frontend/src/App.tsx": {
+    "mtime": 1795030949.3769143,
+    "seen": 1795035213.2120473,
+    "ast_hash": "a8d3f85ecae7aa89d90dddb1d9b494ca",
+    "semantic_hash": ""
+  },
+  "frontend/src/main.tsx": {
+    "mtime": 1792950136.7544885,
+    "seen": 1795023244.2238142,
+    "ast_hash": "621bd242e5e42d5696e3a5316118c7c5",
+    "semantic_hash": "621bd242e5e42d5696e3a5316118c7c5"
+  },
+  "frontend/tsconfig.json": {
+    "mtime": 1792950384.960002,
+    "seen": 1795023244.2238967,
+    "ast_hash": "4a0a8ec4d7d47f2b47e85c3d94bb2d08",
+    "semantic_hash": "4a0a8ec4d7d47f2b47e85c3d94bb2d08"
+  },
+  "frontend/vite.config.ts": {
+    "mtime": 1793138575.1244967,
+    "seen": 1795023244.223955,
+    "ast_hash": "a4387feeddfd69f8a4ead7b66a33c11c",
+    "semantic_hash": "a4387feeddfd69f8a4ead7b66a33c11c"
+  },
+  "package.json": {
+    "mtime": 1795035133.9966917,
+    "seen": 1795035213.2121785,
+    "ast_hash": "3e6a57a57ef18f32df407c71f97ca4f1",
+    "semantic_hash": ""
+  },
+  "scripts/dev-api.mjs": {
+    "mtime": 1795035133.9606917,
+    "seen": 1795035213.2121813,
+    "ast_hash": "4336a790ad7fbfd98bb657677911c0d7",
+    "semantic_hash": ""
+  },
+  "CLAUDE.md": {
+    "mtime": 1795023277.007387,
+    "seen": 1795035213.2121837,
+    "ast_hash": "227eda282d53f232b243bc8f66e8403e",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1794989131.0555344,
+    "seen": 1795035213.212186,
+    "ast_hash": "5b17f904f8b96f3b71c942685e400fb4",
+    "semantic_hash": ""
+  },
+  "frontend/index.html": {
+    "mtime": 1793138575.119718,
+    "seen": 1795035213.2121887,
+    "ast_hash": "751d777f22b1e3238b1149f5177153a7",
+    "semantic_hash": ""
+  },
+  "frontend/public/mesa-icon.svg": {
+    "mtime": 1792950451.8340118,
+    "seen": 1795035213.2121913,
+    "ast_hash": "675bd1ed6f210fc6c827acf7bc9c3599",
+    "semantic_hash": ""
+  },
+  "frontend/package-lock.json": {
+    "mtime": 1792950543.6153123,
+    "seen": 1795035213.2121935,
+    "ast_hash": "45280334afa4875a435b9644a9ebc690",
+    "semantic_hash": ""
+  },
+  "package-lock.json": {
+    "mtime": 1792982388.6270254,
+    "seen": 1795035213.2121956,
+    "ast_hash": "ec76fae41bab0d701407ca1bc88ee3f4",
+    "semantic_hash": ""
+  }
+}

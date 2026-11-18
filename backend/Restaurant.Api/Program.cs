@@ -1,0 +1,2697 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Net.Mail;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.IdentityModel.Tokens;
+using Npgsql;
+using NpgsqlTypes;
+
+var builder = WebApplication.CreateBuilder(args);
+var connectionString = builder.Configuration.GetConnectionString("RestaurantDb")
+    ?? throw new InvalidOperationException("Configure ConnectionStrings__RestaurantDb before starting the API.");
+var jwtKey = builder.Configuration["Jwt:Key"];
+if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
+{
+    throw new InvalidOperationException("Configure Jwt__Key with a private random secret of at least 32 characters.");
+}
+
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddSingleton(NpgsqlDataSource.Create(connectionString));
+builder.Services.AddSignalR().AddJsonProtocol(options =>
+    options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
+{
+    var origins = builder.Configuration["CORS:Origins"]?
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+    if (origins.Length > 0)
+    {
+        policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
+    }
+}));
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = "mesa-cloud",
+            ValidateAudience = true,
+            ValidAudience = "mesa-cloud-pwa",
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+            RoleClaimType = "role",
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30)
+        };
+        options.MapInboundClaims = false;
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var token = context.Request.Query["access_token"];
+                if (!string.IsNullOrEmpty(token) &&
+                    (context.HttpContext.Request.Path.StartsWithSegments("/hubs/kitchen") ||
+                     context.HttpContext.Request.Path.StartsWithSegments("/hubs/updates")))
+                {
+                    context.Token = token;
+                }
+                return Task.CompletedTask;
+            }
+        };
+    });
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("Pos", policy => policy.RequireRole("Administrator", "Cashier"));
+    options.AddPolicy("Kitchen", policy => policy.RequireRole("Administrator", "Kitchen", "Manager"));
+    options.AddPolicy("KitchenUpdate", policy => policy.RequireRole("Administrator", "Kitchen"));
+    options.AddPolicy("KitchenDisplay", policy => policy.RequireRole("Administrator", "Kitchen", "Manager"));
+    options.AddPolicy("Orders", policy => policy.RequireRole("Administrator", "Cashier", "Kitchen", "Manager"));
+    options.AddPolicy("CustomerOnly", policy => policy.RequireRole("Customer"));
+    options.AddPolicy("Management", policy => policy.RequireRole("Administrator", "Manager"));
+    options.AddPolicy("AdministratorOnly", policy => policy.RequireRole("Administrator"));
+});
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 10,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        }));
+        options.AddPolicy("register", context => RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 3,
+                Window = TimeSpan.FromHours(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+        options.AddPolicy("public-order", context => RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 8,
+                Window = TimeSpan.FromMinutes(10),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+        options.AddPolicy("public-menu", context => RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 60,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+        options.AddPolicy("customer-register", context => RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromHours(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+});
+
+var app = builder.Build();
+app.UseRouting();
+app.UseCors();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+
+await Database.InitializeAsync(app.Services.GetRequiredService<NpgsqlDataSource>());
+
+app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+
+app.MapPost("/api/auth/register", async (RegisterRequest request, NpgsqlDataSource db, IConfiguration config) =>
+{
+    var restaurantName = request.RestaurantName?.Trim();
+    var username = AccountIdentity.NormalizeUsername(request.Username);
+    if (string.IsNullOrWhiteSpace(restaurantName) || restaurantName.Length > 120)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["restaurantName"] = ["Enter a restaurant name of 1–120 characters."] });
+    if (!AccountIdentity.IsValidUsername(username))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["username"] = ["Username must be 3–80 characters and use only letters, numbers, dots, dashes, or underscores."] });
+    if (string.IsNullOrEmpty(request.Password) || request.Password.Length < 12 || request.Password.Length > 256)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["password"] = ["Password must be 12–256 characters."] });
+
+    var restaurantId = Guid.NewGuid();
+    var userId = Guid.NewGuid();
+    await using var connection = await TenantDatabase.OpenForRestaurantAsync(db, restaurantId);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using (var restaurantCommand = new NpgsqlCommand(
+        "INSERT INTO restaurants (id, name) VALUES (@id, @name)",
+        connection, transaction))
+    {
+        restaurantCommand.Parameters.AddWithValue("id", restaurantId);
+        restaurantCommand.Parameters.AddWithValue("name", restaurantName);
+        await restaurantCommand.ExecuteNonQueryAsync();
+    }
+    await using var userCommand = new NpgsqlCommand("""
+        INSERT INTO app_users (id, restaurant_id, username, password_hash, role)
+        VALUES (@id, @restaurant, @username, @hash, 'Administrator')
+        """, connection, transaction);
+    userCommand.Parameters.AddWithValue("id", userId);
+    userCommand.Parameters.AddWithValue("restaurant", restaurantId);
+    userCommand.Parameters.AddWithValue("username", username);
+    userCommand.Parameters.AddWithValue("hash", PasswordHash.Create(request.Password));
+    try
+    {
+        await userCommand.ExecuteNonQueryAsync();
+        await Audit.WriteAsync(connection, transaction, userId, "restaurant.registered", "restaurant", restaurantId);
+        await transaction.CommitAsync();
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+    {
+        return Results.Conflict(new { error = "That username is already registered. Choose another one." });
+    }
+
+    var token = AuthToken.Create(userId, username, "Administrator", restaurantId, config["Jwt:Key"]!);
+    return Results.Created("/api/auth/login", new LoginResponse(token, username, "Administrator", restaurantName, restaurantId));
+}).AllowAnonymous().RequireRateLimiting("register");
+
+app.MapPost("/api/auth/login", async (LoginRequest request, NpgsqlDataSource db, IConfiguration config) =>
+{
+    var username = AccountIdentity.NormalizeUsername(request.Username);
+    if (string.IsNullOrWhiteSpace(username) || username.Length > 80 ||
+        string.IsNullOrEmpty(request.Password) || request.Password.Length > 256)
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["credentials"] = ["Username and password are required."]
+        });
+    }
+
+    await using var connection = await TenantDatabase.OpenForLoginAsync(db, username);
+    await using var command = new NpgsqlCommand(
+        "SELECT u.id, u.username, u.password_hash, u.role, u.restaurant_id, r.name FROM app_users u JOIN restaurants r ON r.id = u.restaurant_id WHERE u.username = @username",
+        connection);
+    command.Parameters.AddWithValue("username", username);
+    await using var reader = await command.ExecuteReaderAsync();
+    if (!await reader.ReadAsync() || !PasswordHash.Verify(request.Password, reader.GetString(2)))
+    {
+        return Results.Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Invalid username or password.");
+    }
+
+    var userId = reader.GetGuid(0);
+    var authenticatedUsername = reader.GetString(1);
+    var role = reader.GetString(3);
+    var restaurantId = reader.GetGuid(4);
+    var restaurantName = reader.GetString(5);
+    var token = AuthToken.Create(userId, authenticatedUsername, role, restaurantId, config["Jwt:Key"]!);
+    return Results.Ok(new LoginResponse(token, authenticatedUsername, role, restaurantName, restaurantId));
+}).AllowAnonymous().RequireRateLimiting("login");
+
+app.MapPost("/api/auth/change-password", async (ChangePasswordRequest request, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    if (string.IsNullOrEmpty(request.CurrentPassword) || string.IsNullOrEmpty(request.NewPassword) ||
+        request.NewPassword.Length < 12 || request.NewPassword.Length > 256)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["password"] = ["Enter the current password and a new password of 12–256 characters."] });
+    var userId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var readCommand = new NpgsqlCommand("SELECT password_hash FROM app_users WHERE id = @id FOR UPDATE", connection, transaction);
+    readCommand.Parameters.AddWithValue("id", userId);
+    var currentHash = await readCommand.ExecuteScalarAsync() as string;
+    if (currentHash is null || !PasswordHash.Verify(request.CurrentPassword, currentHash))
+        return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "The current password is incorrect.");
+    await using var updateCommand = new NpgsqlCommand("UPDATE app_users SET password_hash = @hash WHERE id = @id", connection, transaction);
+    updateCommand.Parameters.AddWithValue("hash", PasswordHash.Create(request.NewPassword));
+    updateCommand.Parameters.AddWithValue("id", userId);
+    await updateCommand.ExecuteNonQueryAsync();
+    await Audit.WriteAsync(connection, transaction, userId, "user.password_changed", "user", userId);
+    await transaction.CommitAsync();
+    return Results.NoContent();
+}).RequireAuthorization();
+
+var publicApi = app.MapGroup("/api/public").AllowAnonymous();
+
+publicApi.MapGet("/restaurants", async (NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenForPublicDirectoryAsync(db);
+    await using var command = new NpgsqlCommand(
+        "SELECT id, name FROM restaurants WHERE is_listed_in_directory = true ORDER BY name",
+        connection);
+    await using var reader = await command.ExecuteReaderAsync();
+    var restaurants = new List<PublicRestaurantResponse>();
+    while (await reader.ReadAsync())
+        restaurants.Add(new PublicRestaurantResponse(reader.GetGuid(0), reader.GetString(1)));
+    return Results.Ok(restaurants);
+}).RequireRateLimiting("public-menu");
+
+publicApi.MapPost("/customer/register", async (
+    CustomerRegisterRequest request,
+    NpgsqlDataSource db,
+    IConfiguration config) =>
+{
+    var email = CustomerAccountRules.NormalizeEmail(request.Email);
+    var name = request.Name?.Trim() ?? "";
+    var phone = CustomerContactRules.NormalizePhone(request.Phone);
+    var password = request.Password ?? "";
+    if (!CustomerAccountRules.IsValidEmail(email) ||
+        string.IsNullOrWhiteSpace(name) || name.Length > 120 ||
+        !CustomerContactRules.IsValidPhone(request.Phone) ||
+        !CustomerAccountRules.IsValidPassword(password))
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["account"] = ["Indica un correo válido, nombre, teléfono y contraseña de entre 12 y 256 caracteres."]
+        });
+    }
+
+    await using var connection = await TenantDatabase.OpenForCustomerAuthAsync(db);
+    var accountId = Guid.NewGuid();
+    await using (var accountCommand = new NpgsqlCommand("""
+        INSERT INTO customer_identities (id, email, password_hash, name, phone)
+        VALUES (@id, @email, @hash, @name, @phone)
+        """, connection))
+    {
+        accountCommand.Parameters.AddWithValue("id", accountId);
+        accountCommand.Parameters.AddWithValue("email", email);
+        accountCommand.Parameters.AddWithValue("hash", PasswordHash.Create(password));
+        accountCommand.Parameters.AddWithValue("name", name);
+        accountCommand.Parameters.AddWithValue("phone", phone);
+        try
+        {
+            await accountCommand.ExecuteNonQueryAsync();
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return Results.Conflict(new { error = "Ya existe una cuenta de cliente con ese correo." });
+        }
+    }
+
+    var token = AuthToken.CreateCustomer(accountId, email, config["Jwt:Key"]!);
+    return Results.Created("/api/public/customer/login",
+        new CustomerLoginResponse(token, accountId, email, name, phone));
+}).RequireRateLimiting("customer-register");
+
+publicApi.MapPost("/customer/login", async (
+    CustomerLoginRequest request,
+    NpgsqlDataSource db,
+    IConfiguration config) =>
+{
+    var email = CustomerAccountRules.NormalizeEmail(request.Email);
+    if (!CustomerAccountRules.IsValidEmail(email) ||
+        string.IsNullOrEmpty(request.Password) || request.Password.Length > 256)
+        return Results.Problem(statusCode: StatusCodes.Status401Unauthorized, title: "El correo o la contraseña no son correctos.");
+
+    await using var connection = await TenantDatabase.OpenForCustomerAuthAsync(db);
+    await using var command = new NpgsqlCommand("""
+        SELECT id, email, password_hash, name, phone
+        FROM customer_identities
+        WHERE lower(email) = lower(@email)
+        """, connection);
+    command.Parameters.AddWithValue("email", email);
+    await using var reader = await command.ExecuteReaderAsync();
+    if (!await reader.ReadAsync() || !PasswordHash.Verify(request.Password, reader.GetString(2)))
+        return Results.Problem(statusCode: StatusCodes.Status401Unauthorized, title: "El correo o la contraseña no son correctos.");
+
+    var accountId = reader.GetGuid(0);
+    var authenticatedEmail = reader.GetString(1);
+    var name = reader.GetString(3);
+    var phone = reader.GetString(4);
+    await reader.CloseAsync();
+    var token = AuthToken.CreateCustomer(accountId, authenticatedEmail, config["Jwt:Key"]!);
+    return Results.Ok(new CustomerLoginResponse(token, accountId, authenticatedEmail, name, phone));
+}).RequireRateLimiting("login");
+
+publicApi.MapGet("/{restaurantId:guid}/menu", async (Guid restaurantId, NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenForRestaurantAsync(db, restaurantId);
+    await using (var restaurantCommand = new NpgsqlCommand("SELECT name FROM restaurants", connection))
+    {
+        var restaurantName = await restaurantCommand.ExecuteScalarAsync() as string;
+        if (restaurantName is null)
+            return Results.NotFound();
+
+        await using var menuCommand = new NpgsqlCommand("""
+            SELECT c.id, c.name, c.sort_order,
+                   i.id, i.name, i.description, i.price, i.image_url
+            FROM menu_categories c
+            LEFT JOIN menu_items i ON i.category_id = c.id AND i.is_available = true
+            ORDER BY c.sort_order, c.name, i.name
+            """, connection);
+        await using var reader = await menuCommand.ExecuteReaderAsync();
+        var categories = new Dictionary<Guid, CategoryResponse>();
+        while (await reader.ReadAsync())
+        {
+            var id = reader.GetGuid(0);
+            if (!categories.TryGetValue(id, out var category))
+            {
+                category = new CategoryResponse(id, reader.GetString(1), reader.GetInt32(2), []);
+                categories.Add(id, category);
+            }
+            if (!reader.IsDBNull(3))
+                category.Items.Add(new MenuItemResponse(
+                    reader.GetGuid(3), reader.GetString(4), reader.GetString(5),
+                    reader.GetDecimal(6), reader.IsDBNull(7) ? null : reader.GetString(7), true));
+        }
+        return Results.Ok(new PublicMenuResponse(restaurantName, categories.Values.ToList()));
+    }
+}).RequireRateLimiting("public-menu");
+
+publicApi.MapGet("/{restaurantId:guid}/floor-plan", async (
+    Guid restaurantId,
+    HttpRequest httpRequest,
+    NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenForRestaurantAsync(db, restaurantId);
+    await using var restaurantCommand = new NpgsqlCommand(
+        "SELECT floor_plan FROM restaurants", connection);
+    await using var restaurantReader = await restaurantCommand.ExecuteReaderAsync();
+    if (!await restaurantReader.ReadAsync())
+        return Results.NotFound();
+    var plan = JsonSerializer.Deserialize<FloorPlanDocument>(
+        restaurantReader.GetString(0), JsonSerializerOptions.Web) ?? new FloorPlanDocument([]);
+    await restaurantReader.CloseAsync();
+
+    DateTimeOffset? requestedAt = null;
+    if (httpRequest.Query.TryGetValue("requestedAt", out var requestedAtValues) &&
+        DateTimeOffset.TryParse(requestedAtValues.ToString(), out var parsedRequestedAt))
+        requestedAt = parsedRequestedAt.ToUniversalTime();
+
+    await using var tableCommand = new NpgsqlCommand("""
+        SELECT t.id, t.name, t.seats, t.layout_x, t.layout_y, t.layout_shape, t.layout_room_id,
+               (t.manually_occupied OR EXISTS(
+                   SELECT 1 FROM orders o
+                   WHERE o.table_id = t.id
+                     AND o.status <> 'Completed'
+                     AND o.status <> 'Cancelled'
+               )),
+               CASE WHEN @requested_at IS NULL THEN false ELSE EXISTS(
+                   SELECT 1 FROM customer_reservations r
+                   WHERE r.table_id = t.id
+                     AND r.status = 'Confirmed'
+                     AND r.requested_at + interval '1 hour' >= @requested_at - interval '1 hour'
+                     AND r.requested_at - interval '1 hour' <= @requested_at + interval '1 hour'
+               ) END
+        FROM dining_tables t
+        WHERE t.is_active = true AND t.layout_visible = true
+        ORDER BY t.name
+        """, connection);
+    tableCommand.Parameters.Add(new NpgsqlParameter("requested_at", NpgsqlDbType.TimestampTz)
+    {
+        Value = (object?)requestedAt ?? DBNull.Value
+    });
+    await using var tableReader = await tableCommand.ExecuteReaderAsync();
+    var tables = new List<PublicTableResponse>();
+    while (await tableReader.ReadAsync())
+    {
+        tables.Add(new PublicTableResponse(
+            tableReader.GetGuid(0),
+            tableReader.GetString(1),
+            tableReader.GetInt32(2),
+            tableReader.IsDBNull(3) ? null : tableReader.GetInt32(3),
+            tableReader.IsDBNull(4) ? null : tableReader.GetInt32(4),
+            tableReader.GetString(5),
+            tableReader.IsDBNull(6) ? null : tableReader.GetGuid(6),
+            tableReader.GetBoolean(7) || tableReader.GetBoolean(8)));
+    }
+
+    return Results.Ok(new PublicFloorPlanResponse(plan.Objects ?? [], tables));
+}).RequireRateLimiting("public-menu");
+
+publicApi.MapPost("/{restaurantId:guid}/orders", async (
+    Guid restaurantId,
+    PublicOrderRequest request,
+    HttpRequest httpRequest,
+    NpgsqlDataSource db,
+    IHubContext<KitchenHub> kitchen,
+    IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    var name = request.Name?.Trim();
+    var phone = CustomerContactRules.NormalizePhone(request.Phone);
+    var address = request.DeliveryAddress?.Trim() ?? "";
+    if (string.IsNullOrWhiteSpace(name) || name.Length > 120 ||
+        !CustomerContactRules.IsValidPhone(request.Phone) ||
+        request.Type is not (OrderType.DineIn or OrderType.Takeaway or OrderType.Delivery) ||
+        request.Type == OrderType.Delivery && (address.Length is < 5 or > 300) ||
+        request.Items is null || request.Items.Count is < 1 or > 100 ||
+        request.Items.Any(item => item is null || item.Quantity is < 1 or > 1000 || item.Notes?.Length > 300))
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["order"] = ["Indica nombre y teléfono válidos, el tipo de entrega, y entre 1 y 100 productos. Para domicilio, agrega una dirección de entre 5 y 300 caracteres."]
+        });
+    }
+    if (!PublicOrderIdempotency.TryGetSubmissionId(httpRequest, out var submissionId))
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["Idempotency-Key"] = ["La clave de envío debe ser un identificador válido."]
+        });
+
+    await using var connection = await TenantDatabase.OpenForRestaurantAsync(db, restaurantId);
+    await using (var restaurantCommand = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM restaurants)", connection))
+    {
+        if (!(bool)(await restaurantCommand.ExecuteScalarAsync())!)
+            return Results.NotFound();
+    }
+    await using var transaction = await connection.BeginTransactionAsync();
+    if (submissionId is Guid requestId)
+    {
+        await PublicOrderIdempotency.LockAsync(connection, transaction, requestId);
+        var existingOrder = await PublicOrderIdempotency.FindAsync(connection, transaction, requestId, null);
+        if (existingOrder is not null)
+        {
+            await transaction.CommitAsync();
+            return Results.Ok(existingOrder);
+        }
+    }
+    var itemIds = request.Items.Select(item => item.MenuItemId).Distinct().ToArray();
+    await using var itemsCommand = new NpgsqlCommand("""
+        SELECT id, name, price FROM menu_items WHERE id = ANY(@ids) AND is_available = true
+        """, connection, transaction);
+    itemsCommand.Parameters.AddWithValue("ids", itemIds);
+    await using var itemsReader = await itemsCommand.ExecuteReaderAsync();
+    var catalog = new Dictionary<Guid, (string Name, decimal Price)>();
+    while (await itemsReader.ReadAsync())
+        catalog[itemsReader.GetGuid(0)] = (itemsReader.GetString(1), itemsReader.GetDecimal(2));
+    await itemsReader.CloseAsync();
+    if (catalog.Count != itemIds.Length)
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["items"] = ["Uno o más productos ya no están disponibles."]
+        });
+
+    var subtotal = request.Items.Sum(item => catalog[item.MenuItemId].Price * item.Quantity);
+    if (subtotal > 9_999_999_999.99m)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["items"] = ["El subtotal supera el máximo permitido."] });
+
+    Guid customerId;
+    await using (var customerCommand = new NpgsqlCommand("""
+        INSERT INTO customers (id, name, phone)
+        VALUES (@id, @name, @phone)
+        ON CONFLICT (restaurant_id, phone)
+        DO UPDATE SET name = EXCLUDED.name, updated_at = now()
+        RETURNING id
+        """, connection, transaction))
+    {
+        customerCommand.Parameters.AddWithValue("id", Guid.NewGuid());
+        customerCommand.Parameters.AddWithValue("name", name);
+        customerCommand.Parameters.AddWithValue("phone", phone);
+        customerId = (Guid)(await customerCommand.ExecuteScalarAsync())!;
+    }
+
+    var orderId = Guid.NewGuid();
+    long orderNumber;
+    await using (var orderCommand = new NpgsqlCommand("""
+        INSERT INTO orders (id, order_type, table_id, status, subtotal, discount_amount, total,
+            created_by, customer_id, customer_name, customer_phone, fulfillment_details, public_submission_id)
+        VALUES (@id, @type, NULL, 'Pending', @subtotal, 0, @subtotal,
+            NULL, @customer, @name, @phone, @details, @submission)
+        RETURNING order_number
+        """, connection, transaction))
+    {
+        orderCommand.Parameters.AddWithValue("id", orderId);
+        orderCommand.Parameters.AddWithValue("type", request.Type.ToString());
+        orderCommand.Parameters.AddWithValue("subtotal", subtotal);
+        orderCommand.Parameters.AddWithValue("customer", customerId);
+        orderCommand.Parameters.AddWithValue("name", name);
+        orderCommand.Parameters.AddWithValue("phone", phone);
+        orderCommand.Parameters.AddWithValue("details", address);
+        orderCommand.Parameters.Add(new NpgsqlParameter("submission", NpgsqlDbType.Uuid) { Value = (object?)submissionId ?? DBNull.Value });
+        orderNumber = Convert.ToInt64(await orderCommand.ExecuteScalarAsync());
+    }
+
+    foreach (var item in request.Items)
+    {
+        var catalogItem = catalog[item.MenuItemId];
+        await using var lineCommand = new NpgsqlCommand("""
+            INSERT INTO order_items (id, order_id, menu_item_id, item_name, quantity, unit_price, notes)
+            VALUES (@id, @order, @menu_item, @name, @quantity, @price, @notes)
+            """, connection, transaction);
+        lineCommand.Parameters.AddWithValue("id", Guid.NewGuid());
+        lineCommand.Parameters.AddWithValue("order", orderId);
+        lineCommand.Parameters.AddWithValue("menu_item", item.MenuItemId);
+        lineCommand.Parameters.AddWithValue("name", catalogItem.Name);
+        lineCommand.Parameters.AddWithValue("quantity", item.Quantity);
+        lineCommand.Parameters.AddWithValue("price", catalogItem.Price);
+        lineCommand.Parameters.AddWithValue("notes", item.Notes?.Trim() ?? "");
+        await lineCommand.ExecuteNonQueryAsync();
+    }
+
+    var response = new OrderResponse(
+        orderId, orderNumber, request.Type, null, OrderStatus.Pending, subtotal, 0, subtotal,
+        DateTimeOffset.UtcNow,
+        request.Items.Select(item => new OrderLineResponse(
+            item.MenuItemId, catalog[item.MenuItemId].Name, item.Quantity,
+            catalog[item.MenuItemId].Price, item.Notes?.Trim() ?? "")).ToList(),
+        name, phone, address);
+    await transaction.CommitAsync();
+    await kitchen.Clients.Group(TenantGroups.Kitchen(restaurantId)).SendAsync("OrderCreated", response);
+    await updates.Clients.Group(TenantGroups.Workspace(restaurantId)).SendAsync("OrdersChanged");
+    return Results.Ok(response);
+}).RequireRateLimiting("public-order");
+
+publicApi.MapPost("/{restaurantId:guid}/reservations", async (
+    Guid restaurantId,
+    CustomerReservationRequest request,
+    ClaimsPrincipal principal,
+    NpgsqlDataSource db,
+    IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    var requestedAt = request.RequestedAt.ToUniversalTime();
+    var name = request.Name?.Trim() ?? "";
+    var phone = CustomerContactRules.NormalizePhone(request.Phone);
+    Guid? customerIdentityId = null;
+    if (principal.IsInRole("Customer") &&
+        Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out var identityId))
+    {
+        customerIdentityId = identityId;
+    }
+
+    if (request.PartySize is < 1 or > 20 ||
+        requestedAt < DateTimeOffset.UtcNow.AddMinutes(30) ||
+        requestedAt > DateTimeOffset.UtcNow.AddDays(180) ||
+        request.Notes?.Length > 500 ||
+        (!customerIdentityId.HasValue &&
+         (string.IsNullOrWhiteSpace(name) || name.Length > 120 || !CustomerContactRules.IsValidPhone(request.Phone))))
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["reservation"] = ["Elige una fecha desde 30 minutos hasta 6 meses, indica entre 1 y 20 personas y proporciona datos de contacto válidos."]
+        });
+    }
+
+    await using var connection = customerIdentityId is Guid customerId
+        ? await TenantDatabase.OpenForCustomerAsync(db, restaurantId, customerId)
+        : await TenantDatabase.OpenForRestaurantAsync(db, restaurantId);
+    if (customerIdentityId is not null)
+    {
+        await using var customerCommand = new NpgsqlCommand(
+            "SELECT name, phone FROM customer_identities WHERE id = @id", connection);
+        customerCommand.Parameters.AddWithValue("id", customerIdentityId.Value);
+        await using var reader = await customerCommand.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+            return Results.Unauthorized();
+        name = reader.GetString(0);
+        phone = reader.GetString(1);
+    }
+
+    if (request.TableId is Guid tableId)
+    {
+        switch (await ReservationTables.CheckAsync(connection, null, tableId, requestedAt, request.PartySize, lockRow: false))
+        {
+            case TableReservationCheck.NotFound:
+                return Results.ValidationProblem(new Dictionary<string, string[]> {
+                    ["tableId"] = ["La mesa seleccionada no está disponible."]
+                });
+            case TableReservationCheck.OverCapacity:
+                return Results.ValidationProblem(new Dictionary<string, string[]> {
+                    ["tableId"] = ["La mesa seleccionada no tiene capacidad para todas las personas."]
+                });
+            case TableReservationCheck.Busy:
+                return Results.ValidationProblem(new Dictionary<string, string[]> {
+                    ["tableId"] = ["La mesa seleccionada ya está ocupada o reservada en ese horario."]
+                });
+        }
+    }
+
+    await using var transaction = await connection.BeginTransactionAsync();
+    if (request.TableId is Guid reservedTableId)
+    {
+        switch (await ReservationTables.CheckAsync(connection, transaction, reservedTableId, requestedAt, request.PartySize, lockRow: true))
+        {
+            case TableReservationCheck.NotFound:
+                return Results.ValidationProblem(new Dictionary<string, string[]> {
+                    ["tableId"] = ["La mesa seleccionada ya no está disponible."]
+                });
+            case TableReservationCheck.OverCapacity:
+                return Results.ValidationProblem(new Dictionary<string, string[]> {
+                    ["tableId"] = ["La mesa seleccionada no tiene capacidad para todas las personas."]
+                });
+            case TableReservationCheck.Busy:
+                return Results.ValidationProblem(new Dictionary<string, string[]> {
+                    ["tableId"] = ["La mesa seleccionada acaba de ser ocupada o reservada en ese horario."]
+                });
+        }
+    }
+
+    await using var reservationCommand = new NpgsqlCommand("""
+        INSERT INTO customer_reservations
+            (id, customer_identity_id, customer_name, customer_phone, requested_at, party_size, notes, table_id, status)
+        VALUES (@id, @identity, @name, @phone, @requested_at, @party_size, @notes, @table, 'Confirmed')
+        RETURNING created_at
+        """, connection, transaction);
+    var reservationId = Guid.NewGuid();
+    reservationCommand.Parameters.AddWithValue("id", reservationId);
+    reservationCommand.Parameters.AddWithValue("identity", (object?)customerIdentityId ?? DBNull.Value);
+    reservationCommand.Parameters.AddWithValue("name", name);
+    reservationCommand.Parameters.AddWithValue("phone", phone);
+    reservationCommand.Parameters.AddWithValue("requested_at", requestedAt);
+    reservationCommand.Parameters.AddWithValue("party_size", request.PartySize);
+    reservationCommand.Parameters.AddWithValue("notes", request.Notes?.Trim() ?? "");
+    reservationCommand.Parameters.AddWithValue("table", (object?)request.TableId ?? DBNull.Value);
+    var createdAtValue = await reservationCommand.ExecuteScalarAsync();
+    var createdAt = createdAtValue switch
+    {
+        DateTimeOffset offset => offset,
+        DateTime dateTime => new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)),
+        _ => throw new InvalidOperationException("Could not read the reservation creation time.")
+    };
+    if (customerIdentityId is Guid accountId)
+    {
+        await using var restaurantLink = new NpgsqlCommand("""
+            INSERT INTO customer_identity_restaurants (customer_identity_id, restaurant_id)
+            VALUES (@identity, @restaurant)
+            ON CONFLICT DO NOTHING
+            """, connection, transaction);
+        restaurantLink.Parameters.AddWithValue("identity", accountId);
+        restaurantLink.Parameters.AddWithValue("restaurant", restaurantId);
+        await restaurantLink.ExecuteNonQueryAsync();
+    }
+    await transaction.CommitAsync();
+    var response = new CustomerReservationResponse(
+        reservationId, restaurantId, customerIdentityId, name, phone, requestedAt, request.PartySize,
+        request.Notes?.Trim() ?? "", "Confirmed", createdAt, request.TableId, null);
+    await updates.Clients.Group(TenantGroups.Workspace(restaurantId)).SendAsync("ReservationsChanged");
+    return Results.Created($"/api/public/{restaurantId}/reservations/{reservationId}", response);
+}).RequireRateLimiting("public-order");
+
+var api = app.MapGroup("/api").RequireAuthorization();
+
+api.MapGet("/restaurant/directory", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand(
+        "SELECT is_listed_in_directory FROM restaurants", connection);
+    return Results.Ok(new DirectoryVisibilityResponse((bool)(await command.ExecuteScalarAsync())!));
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPut("/restaurant/directory", async (
+    DirectoryVisibilityRequest request,
+    ClaimsPrincipal principal,
+    NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand(
+        "UPDATE restaurants SET is_listed_in_directory = @listed", connection);
+    command.Parameters.AddWithValue("listed", request.IsListed);
+    await command.ExecuteNonQueryAsync();
+    return Results.Ok(new DirectoryVisibilityResponse(request.IsListed));
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapGet("/reservations", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand("""
+        SELECT r.id, r.customer_identity_id, r.customer_name, r.customer_phone, r.requested_at,
+               r.party_size, r.notes, r.status, r.created_at, r.table_id, t.name
+        FROM customer_reservations r
+        LEFT JOIN dining_tables t ON t.id = r.table_id
+        ORDER BY CASE r.status WHEN 'Pending' THEN 0 ELSE 1 END, r.requested_at
+        LIMIT 200
+        """, connection);
+    await using var reader = await command.ExecuteReaderAsync();
+    var reservations = new List<CustomerReservationResponse>();
+    while (await reader.ReadAsync())
+        reservations.Add(new CustomerReservationResponse(
+            reader.GetGuid(0), Guid.Parse(principal.FindFirstValue("restaurant_id")!), reader.IsDBNull(1) ? null : reader.GetGuid(1),
+            reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4),
+            reader.GetInt32(5), reader.GetString(6), reader.GetString(7),
+            reader.GetFieldValue<DateTimeOffset>(8),
+            reader.IsDBNull(9) ? null : reader.GetGuid(9),
+            reader.IsDBNull(10) ? null : reader.GetString(10)));
+    return Results.Ok(reservations);
+}).RequireAuthorization("Management");
+
+api.MapPatch("/reservations/{id:guid}/status", async (
+    Guid id,
+    CustomerReservationStatusRequest request,
+    ClaimsPrincipal principal,
+    NpgsqlDataSource db,
+    IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    if (request.Status is not ("Confirmed" or "Declined"))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["status"] = ["Selecciona confirmar o rechazar la solicitud."] });
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand(
+        "UPDATE customer_reservations SET status = @status WHERE id = @id",
+        connection);
+    command.Parameters.AddWithValue("status", request.Status);
+    command.Parameters.AddWithValue("id", id);
+    if (await command.ExecuteNonQueryAsync() == 0)
+        return Results.NotFound();
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("ReservationsChanged");
+    return Results.NoContent();
+}).RequireAuthorization("Management");
+
+api.MapGet("/tables/{id:guid}/reservations", async (Guid id, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand("""
+        SELECT r.id, r.customer_identity_id, r.customer_name, r.customer_phone, r.requested_at,
+               r.party_size, r.notes, r.status, r.created_at, r.table_id, t.name, r.source
+        FROM customer_reservations r
+        JOIN dining_tables t ON t.id = r.table_id
+        WHERE r.table_id = @table_id
+        ORDER BY r.requested_at DESC
+        LIMIT 100
+        """, connection);
+    command.Parameters.AddWithValue("table_id", id);
+    await using var reader = await command.ExecuteReaderAsync();
+    var restaurantId = Guid.Parse(principal.FindFirstValue("restaurant_id")!);
+    var reservations = new List<CustomerReservationResponse>();
+    while (await reader.ReadAsync())
+        reservations.Add(new CustomerReservationResponse(
+            reader.GetGuid(0), restaurantId, reader.IsDBNull(1) ? null : reader.GetGuid(1),
+            reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4),
+            reader.GetInt32(5), reader.GetString(6), reader.GetString(7),
+            reader.GetFieldValue<DateTimeOffset>(8),
+            reader.GetGuid(9), reader.GetString(10), null, reader.GetString(11)));
+    return Results.Ok(reservations);
+}).RequireAuthorization("Orders");
+
+api.MapPost("/tables/{id:guid}/reservations", async (
+    Guid id,
+    StaffReservationRequest request,
+    ClaimsPrincipal principal,
+    NpgsqlDataSource db,
+    IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    var requestedAt = request.RequestedAt.ToUniversalTime();
+    var name = request.Name?.Trim() ?? "";
+    var phone = CustomerContactRules.NormalizePhone(request.Phone);
+    var notes = request.Notes?.Trim() ?? "";
+    var validationError = StaffReservationRules.Validate(name, request.Phone, request.PartySize, requestedAt, notes, DateTimeOffset.UtcNow);
+    if (validationError is not null)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["reservation"] = [validationError] });
+
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    switch (await ReservationTables.CheckAsync(connection, transaction, id, requestedAt, request.PartySize, lockRow: true))
+    {
+        case TableReservationCheck.NotFound:
+            return Results.NotFound();
+        case TableReservationCheck.OverCapacity:
+            return Results.ValidationProblem(new Dictionary<string, string[]> {
+                ["tableId"] = ["La mesa seleccionada no tiene capacidad para todas las personas."]
+            });
+        case TableReservationCheck.Busy:
+            return Results.ValidationProblem(new Dictionary<string, string[]> {
+                ["tableId"] = ["La mesa seleccionada ya está ocupada o reservada en ese horario."]
+            });
+    }
+
+    await using var insert = new NpgsqlCommand("""
+        INSERT INTO customer_reservations
+            (id, customer_name, customer_phone, requested_at, party_size, notes, table_id, status, source)
+        VALUES (@id, @name, @phone, @requested_at, @party_size, @notes, @table, 'Confirmed', 'Staff')
+        RETURNING created_at
+        """, connection, transaction);
+    var reservationId = Guid.NewGuid();
+    insert.Parameters.AddWithValue("id", reservationId);
+    insert.Parameters.AddWithValue("name", name);
+    insert.Parameters.AddWithValue("phone", phone);
+    insert.Parameters.AddWithValue("requested_at", requestedAt);
+    insert.Parameters.AddWithValue("party_size", request.PartySize);
+    insert.Parameters.AddWithValue("notes", notes);
+    insert.Parameters.AddWithValue("table", id);
+    var createdAt = (await insert.ExecuteScalarAsync()) switch
+    {
+        DateTimeOffset offset => offset,
+        DateTime dateTime => new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)),
+        _ => throw new InvalidOperationException("Could not read the reservation creation time.")
+    };
+    await transaction.CommitAsync();
+
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("ReservationsChanged");
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
+    return Results.Created($"/api/tables/{id}/reservations/{reservationId}", new CustomerReservationResponse(
+        reservationId, Guid.Parse(principal.FindFirstValue("restaurant_id")!), null, name, phone, requestedAt,
+        request.PartySize, notes, "Confirmed", createdAt, id, null, null, "Staff"));
+}).RequireAuthorization("Orders");
+
+api.MapPost("/reservations/{id:guid}/cancel", async (
+    Guid id,
+    ClaimsPrincipal principal,
+    NpgsqlDataSource db,
+    IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand(
+        "UPDATE customer_reservations SET status = 'Cancelled' WHERE id = @id AND status IN ('Pending', 'Confirmed')",
+        connection);
+    command.Parameters.AddWithValue("id", id);
+    if (await command.ExecuteNonQueryAsync() == 0)
+        return Results.NotFound();
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("ReservationsChanged");
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
+    return Results.NoContent();
+}).RequireAuthorization("Orders");
+
+api.MapGet("/customer/orders", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var accountId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    var restaurantIds = new List<Guid>();
+    await using (var identityConnection = await TenantDatabase.OpenForCustomerIdentityAsync(db, accountId))
+    await using (var restaurantCommand = new NpgsqlCommand("""
+        SELECT restaurant_id
+        FROM customer_identity_restaurants
+        WHERE customer_identity_id = @identity
+        ORDER BY created_at DESC
+        """, identityConnection))
+    {
+        restaurantCommand.Parameters.AddWithValue("identity", accountId);
+        await using var restaurantReader = await restaurantCommand.ExecuteReaderAsync();
+        while (await restaurantReader.ReadAsync())
+            restaurantIds.Add(restaurantReader.GetGuid(0));
+    }
+
+    var allOrders = new List<OrderResponse>();
+    foreach (var restaurantId in restaurantIds)
+    {
+        await using var connection = await TenantDatabase.OpenForCustomerAsync(db, restaurantId, accountId);
+        await using var command = new NpgsqlCommand("""
+        SELECT o.id, o.order_number, o.order_type, o.table_id, o.status, o.subtotal,
+               o.discount_amount, o.total, o.created_at, o.customer_name, o.customer_phone,
+               o.fulfillment_details, o.paid_at IS NOT NULL,
+               i.menu_item_id, i.item_name, i.quantity, i.unit_price, i.notes, r.name
+        FROM orders o CROSS JOIN restaurants r
+        LEFT JOIN order_items i ON i.order_id = o.id
+        WHERE o.customer_identity_id = @account AND r.id = @restaurant
+        ORDER BY o.created_at DESC, i.item_name
+        """, connection);
+        command.Parameters.AddWithValue("account", accountId);
+        command.Parameters.AddWithValue("restaurant", restaurantId);
+        await using var reader = await command.ExecuteReaderAsync();
+        var orders = new Dictionary<Guid, MutableOrderResponse>();
+        var restaurantName = "";
+        while (await reader.ReadAsync())
+        {
+            restaurantName = reader.GetString(18);
+            var id = reader.GetGuid(0);
+            if (!orders.TryGetValue(id, out var order))
+            {
+                order = new MutableOrderResponse(
+                    id, reader.GetInt64(1), Enum.Parse<OrderType>(reader.GetString(2)),
+                    reader.IsDBNull(3) ? null : reader.GetGuid(3),
+                    Enum.Parse<OrderStatus>(reader.GetString(4)), reader.GetDecimal(5),
+                    reader.GetDecimal(6), reader.GetDecimal(7), reader.GetFieldValue<DateTimeOffset>(8), [],
+                    reader.IsDBNull(9) ? null : reader.GetString(9),
+                    reader.IsDBNull(10) ? null : reader.GetString(10),
+                    reader.GetString(11), reader.GetBoolean(12));
+                orders[id] = order;
+            }
+            if (!reader.IsDBNull(13))
+                order.Items.Add(new OrderLineResponse(
+                    reader.GetGuid(13), reader.GetString(14), reader.GetInt32(15),
+                    reader.GetDecimal(16), reader.GetString(17)));
+        }
+        allOrders.AddRange(orders.Values.Select(order => order.ToResponse() with { RestaurantName = restaurantName }));
+    }
+    return Results.Ok(allOrders.OrderByDescending(order => order.CreatedAt));
+}).RequireAuthorization("CustomerOnly");
+
+api.MapGet("/customer/reservations", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var accountId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    var reservations = new List<CustomerReservationResponse>();
+    var restaurantIds = new List<Guid>();
+    await using (var identityConnection = await TenantDatabase.OpenForCustomerIdentityAsync(db, accountId))
+    await using (var restaurantCommand = new NpgsqlCommand("""
+        SELECT restaurant_id
+        FROM customer_identity_restaurants
+        WHERE customer_identity_id = @identity
+        """, identityConnection))
+    {
+        restaurantCommand.Parameters.AddWithValue("identity", accountId);
+        await using var reader = await restaurantCommand.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            restaurantIds.Add(reader.GetGuid(0));
+    }
+
+    foreach (var restaurantId in restaurantIds)
+    {
+        await using var connection = await TenantDatabase.OpenForCustomerAsync(db, restaurantId, accountId);
+        await using var command = new NpgsqlCommand("""
+            SELECT r.id, r.customer_identity_id, r.customer_name, r.customer_phone, r.requested_at,
+                   r.party_size, r.notes, r.status, r.created_at, r.table_id, t.name, rest.name
+            FROM customer_reservations r
+            LEFT JOIN dining_tables t ON t.id = r.table_id
+            CROSS JOIN restaurants rest
+            WHERE r.customer_identity_id = @identity
+              AND r.restaurant_id = @restaurant
+              AND rest.id = @restaurant
+            ORDER BY r.requested_at DESC
+            """, connection);
+        command.Parameters.AddWithValue("identity", accountId);
+        command.Parameters.AddWithValue("restaurant", restaurantId);
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            reservations.Add(new CustomerReservationResponse(
+                reader.GetGuid(0), restaurantId, reader.IsDBNull(1) ? null : reader.GetGuid(1),
+                reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4),
+                reader.GetInt32(5), reader.GetString(6), reader.GetString(7),
+                reader.GetFieldValue<DateTimeOffset>(8),
+                reader.IsDBNull(9) ? null : reader.GetGuid(9),
+                reader.IsDBNull(10) ? null : reader.GetString(10),
+                reader.GetString(11)));
+    }
+    return Results.Ok(reservations.OrderByDescending(reservation => reservation.RequestedAt));
+}).RequireAuthorization("CustomerOnly");
+
+app.MapGet("/api/public/{restaurantId:guid}/customer/reservations", async (
+    Guid restaurantId,
+    ClaimsPrincipal principal,
+    NpgsqlDataSource db) =>
+{
+    var accountId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenForCustomerAsync(db, restaurantId, accountId);
+    await using var command = new NpgsqlCommand("""
+        SELECT r.id, r.customer_identity_id, r.customer_name, r.customer_phone, r.requested_at,
+               r.party_size, r.notes, r.status, r.created_at, r.table_id, t.name
+        FROM customer_reservations r
+        LEFT JOIN dining_tables t ON t.id = r.table_id
+        WHERE r.customer_identity_id = @identity
+          AND r.restaurant_id = @restaurant
+        ORDER BY r.requested_at DESC
+        """, connection);
+    command.Parameters.AddWithValue("identity", accountId);
+    command.Parameters.AddWithValue("restaurant", restaurantId);
+    await using var reader = await command.ExecuteReaderAsync();
+    var reservations = new List<CustomerReservationResponse>();
+    while (await reader.ReadAsync())
+        reservations.Add(new CustomerReservationResponse(
+            reader.GetGuid(0), restaurantId, reader.IsDBNull(1) ? null : reader.GetGuid(1),
+            reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4),
+            reader.GetInt32(5), reader.GetString(6), reader.GetString(7),
+            reader.GetFieldValue<DateTimeOffset>(8),
+            reader.IsDBNull(9) ? null : reader.GetGuid(9),
+            reader.IsDBNull(10) ? null : reader.GetString(10)));
+    return Results.Ok(reservations);
+}).RequireAuthorization("CustomerOnly");
+
+api.MapGet("/customer/restaurants", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var accountId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    var restaurantIds = new List<Guid>();
+    await using (var identityConnection = await TenantDatabase.OpenForCustomerIdentityAsync(db, accountId))
+    await using (var command = new NpgsqlCommand("""
+        SELECT restaurant_id
+        FROM customer_identity_restaurants
+        WHERE customer_identity_id = @identity
+        ORDER BY created_at DESC
+        """, identityConnection))
+    {
+        command.Parameters.AddWithValue("identity", accountId);
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            restaurantIds.Add(reader.GetGuid(0));
+    }
+
+    var restaurants = new List<CustomerRestaurantResponse>();
+    foreach (var restaurantId in restaurantIds)
+    {
+        await using var connection = await TenantDatabase.OpenForCustomerAsync(db, restaurantId, accountId);
+        await using var command = new NpgsqlCommand(
+            "SELECT name, is_listed_in_directory FROM restaurants WHERE id = @id", connection);
+        command.Parameters.AddWithValue("id", restaurantId);
+        await using var reader = await command.ExecuteReaderAsync();
+        if (await reader.ReadAsync())
+            restaurants.Add(new CustomerRestaurantResponse(restaurantId, reader.GetString(0), reader.GetBoolean(1)));
+    }
+    return Results.Ok(restaurants);
+}).RequireAuthorization("CustomerOnly");
+
+app.MapPost("/api/public/{restaurantId:guid}/customer/orders", async (
+    Guid restaurantId,
+    CustomerCreateOrderRequest request,
+    HttpRequest httpRequest,
+    ClaimsPrincipal principal,
+    NpgsqlDataSource db,
+    IHubContext<KitchenHub> kitchen,
+    IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    var address = request.DeliveryAddress?.Trim() ?? "";
+    if (    request.Type is not (OrderType.DineIn or OrderType.Takeaway or OrderType.Delivery) ||
+        request.Type == OrderType.Delivery && (address.Length is < 5 or > 300) ||
+        request.Items is null || request.Items.Count is < 1 or > 100 ||
+        request.Items.Any(item => item is null || item.Quantity is < 1 or > 1000 || item.Notes?.Length > 300))
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["order"] = ["El pedido contiene datos incompletos o inválidos. Revisa los productos y la información de entrega."]
+        });
+    }
+    if (!PublicOrderIdempotency.TryGetSubmissionId(httpRequest, out var submissionId))
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["Idempotency-Key"] = ["La clave de envío debe ser un identificador válido."]
+        });
+
+    var accountId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenForCustomerAsync(db, restaurantId, accountId);
+    await using var transaction = await connection.BeginTransactionAsync();
+    if (submissionId is Guid requestId)
+    {
+        await PublicOrderIdempotency.LockAsync(connection, transaction, requestId);
+        var existingOrder = await PublicOrderIdempotency.FindAsync(connection, transaction, requestId, accountId);
+        if (existingOrder is not null)
+        {
+            await transaction.CommitAsync();
+            return Results.Ok(existingOrder);
+        }
+    }
+    Guid customerId;
+    string customerName;
+    string customerPhone;
+    await using (var accountCommand = new NpgsqlCommand("""
+        SELECT name, phone
+        FROM customer_identities
+        WHERE id = @account
+        """, connection, transaction))
+    {
+        accountCommand.Parameters.AddWithValue("account", accountId);
+        await using var identityReader = await accountCommand.ExecuteReaderAsync();
+        if (!await identityReader.ReadAsync())
+            return Results.NotFound();
+        customerName = identityReader.GetString(0);
+        customerPhone = identityReader.GetString(1);
+    }
+
+    await using (var customerCommand = new NpgsqlCommand("""
+        INSERT INTO customers (id, name, phone)
+        VALUES (@id, @name, @phone)
+        ON CONFLICT (restaurant_id, phone)
+        DO UPDATE SET name = EXCLUDED.name, updated_at = now()
+        RETURNING id
+        """, connection, transaction))
+    {
+        customerCommand.Parameters.AddWithValue("id", Guid.NewGuid());
+        customerCommand.Parameters.AddWithValue("name", customerName);
+        customerCommand.Parameters.AddWithValue("phone", customerPhone);
+        customerId = (Guid)(await customerCommand.ExecuteScalarAsync())!;
+    }
+
+    await using var itemsCommand = new NpgsqlCommand("""
+        SELECT id, name, price FROM menu_items WHERE id = ANY(@ids) AND is_available = true
+        """, connection, transaction);
+    itemsCommand.Parameters.AddWithValue("ids", request.Items.Select(item => item.MenuItemId).Distinct().ToArray());
+    await using var itemsReader = await itemsCommand.ExecuteReaderAsync();
+    var catalog = new Dictionary<Guid, (string Name, decimal Price)>();
+    while (await itemsReader.ReadAsync())
+        catalog[itemsReader.GetGuid(0)] = (itemsReader.GetString(1), itemsReader.GetDecimal(2));
+    await itemsReader.CloseAsync();
+    if (catalog.Count != request.Items.Select(item => item.MenuItemId).Distinct().Count())
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["items"] = ["Uno o más productos ya no están disponibles."] });
+
+    var subtotal = request.Items.Sum(item => catalog[item.MenuItemId].Price * item.Quantity);
+    if (subtotal > 9_999_999_999.99m)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["items"] = ["El subtotal supera el máximo permitido."] });
+    var orderId = Guid.NewGuid();
+    long orderNumber;
+    await using (var orderCommand = new NpgsqlCommand("""
+        INSERT INTO orders (id, order_type, table_id, status, subtotal, discount_amount, total,
+            created_by, customer_id, customer_account_id, customer_identity_id, customer_name, customer_phone, fulfillment_details, public_submission_id)
+        VALUES (@id, @type, NULL, 'Pending', @subtotal, 0, @subtotal,
+            NULL, @customer, NULL, @account, @name, @phone, @details, @submission)
+        RETURNING order_number
+        """, connection, transaction))
+    {
+        orderCommand.Parameters.AddWithValue("id", orderId);
+        orderCommand.Parameters.AddWithValue("type", request.Type.ToString());
+        orderCommand.Parameters.AddWithValue("subtotal", subtotal);
+        orderCommand.Parameters.AddWithValue("customer", customerId);
+        orderCommand.Parameters.AddWithValue("account", accountId);
+        orderCommand.Parameters.AddWithValue("name", customerName);
+        orderCommand.Parameters.AddWithValue("phone", customerPhone);
+        orderCommand.Parameters.AddWithValue("details", address);
+        orderCommand.Parameters.Add(new NpgsqlParameter("submission", NpgsqlDbType.Uuid) { Value = (object?)submissionId ?? DBNull.Value });
+        orderNumber = Convert.ToInt64(await orderCommand.ExecuteScalarAsync());
+    }
+
+    foreach (var item in request.Items)
+    {
+        var catalogItem = catalog[item.MenuItemId];
+        await using var lineCommand = new NpgsqlCommand("""
+            INSERT INTO order_items (id, order_id, menu_item_id, item_name, quantity, unit_price, notes)
+            VALUES (@id, @order, @menu_item, @name, @quantity, @price, @notes)
+            """, connection, transaction);
+        lineCommand.Parameters.AddWithValue("id", Guid.NewGuid());
+        lineCommand.Parameters.AddWithValue("order", orderId);
+        lineCommand.Parameters.AddWithValue("menu_item", item.MenuItemId);
+        lineCommand.Parameters.AddWithValue("name", catalogItem.Name);
+        lineCommand.Parameters.AddWithValue("quantity", item.Quantity);
+        lineCommand.Parameters.AddWithValue("price", catalogItem.Price);
+        lineCommand.Parameters.AddWithValue("notes", item.Notes?.Trim() ?? "");
+        await lineCommand.ExecuteNonQueryAsync();
+    }
+
+    await using (var restaurantLink = new NpgsqlCommand("""
+        INSERT INTO customer_identity_restaurants (customer_identity_id, restaurant_id)
+        VALUES (@identity, @restaurant)
+        ON CONFLICT DO NOTHING
+        """, connection, transaction))
+    {
+        restaurantLink.Parameters.AddWithValue("identity", accountId);
+        restaurantLink.Parameters.AddWithValue("restaurant", restaurantId);
+        await restaurantLink.ExecuteNonQueryAsync();
+    }
+
+    var response = new OrderResponse(
+        orderId, orderNumber, request.Type, null, OrderStatus.Pending, subtotal, 0, subtotal,
+        DateTimeOffset.UtcNow,
+        request.Items.Select(item => new OrderLineResponse(
+            item.MenuItemId, catalog[item.MenuItemId].Name, item.Quantity,
+            catalog[item.MenuItemId].Price, item.Notes?.Trim() ?? "")).ToList(),
+        customerName, customerPhone, address);
+    await transaction.CommitAsync();
+    await kitchen.Clients.Group(TenantGroups.Kitchen(principal)).SendAsync("OrderCreated", response);
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("OrdersChanged");
+    return Results.Ok(response);
+}).RequireAuthorization("CustomerOnly").RequireRateLimiting("public-order");
+
+app.MapGet("/api/public/{restaurantId:guid}/customer/orders", async (
+    Guid restaurantId,
+    ClaimsPrincipal principal,
+    NpgsqlDataSource db) =>
+{
+    var accountId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenForCustomerAsync(db, restaurantId, accountId);
+    await using var command = new NpgsqlCommand("""
+        SELECT o.id, o.order_number, o.order_type, o.table_id, o.status, o.subtotal,
+               o.discount_amount, o.total, o.created_at, o.customer_name, o.customer_phone,
+               o.fulfillment_details, o.paid_at IS NOT NULL,
+               i.menu_item_id, i.item_name, i.quantity, i.unit_price, i.notes
+        FROM orders o
+        LEFT JOIN order_items i ON i.order_id = o.id
+        WHERE o.customer_identity_id = @identity AND o.restaurant_id = @restaurant
+        ORDER BY o.created_at DESC, i.item_name
+        """, connection);
+    command.Parameters.AddWithValue("identity", accountId);
+    command.Parameters.AddWithValue("restaurant", restaurantId);
+    await using var reader = await command.ExecuteReaderAsync();
+    var orders = new Dictionary<Guid, MutableOrderResponse>();
+    while (await reader.ReadAsync())
+    {
+        var orderId = reader.GetGuid(0);
+        if (!orders.TryGetValue(orderId, out var order))
+        {
+            order = new MutableOrderResponse(
+                orderId, reader.GetInt64(1), Enum.Parse<OrderType>(reader.GetString(2)),
+                reader.IsDBNull(3) ? null : reader.GetGuid(3),
+                Enum.Parse<OrderStatus>(reader.GetString(4)), reader.GetDecimal(5),
+                reader.GetDecimal(6), reader.GetDecimal(7), reader.GetFieldValue<DateTimeOffset>(8), [],
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+                reader.IsDBNull(10) ? null : reader.GetString(10),
+                reader.GetString(11), reader.GetBoolean(12));
+            orders.Add(orderId, order);
+        }
+        if (!reader.IsDBNull(13))
+            order.Items.Add(new OrderLineResponse(
+                reader.GetGuid(13), reader.GetString(14), reader.GetInt32(15),
+                reader.GetDecimal(16), reader.GetString(17)));
+    }
+
+    return Results.Ok(orders.Values.Select(order => order.ToResponse()));
+}).RequireAuthorization("CustomerOnly");
+
+api.MapGet("/users", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand(
+        "SELECT id, username, role, created_at FROM app_users ORDER BY username",
+        connection);
+    await using var reader = await command.ExecuteReaderAsync();
+    var users = new List<object>();
+    while (await reader.ReadAsync())
+        users.Add(new { Id = reader.GetGuid(0), Username = reader.GetString(1), Role = reader.GetString(2), CreatedAt = reader.GetFieldValue<DateTimeOffset>(3) });
+    return Results.Ok(users);
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPost("/users", async (CreateUserRequest request, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var username = AccountIdentity.NormalizeUsername(request.Username);
+    if (!AccountIdentity.IsValidUsername(username) ||
+        string.IsNullOrEmpty(request.Password) || request.Password.Length < 12 || request.Password.Length > 256 ||
+        !Enum.TryParse<UserRole>(request.Role, true, out var role) || !Enum.IsDefined(role))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["user"] = ["Provide a username (1–80 characters), password (12–256 characters), and a valid role."] });
+
+    var id = Guid.NewGuid();
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var command = new NpgsqlCommand(
+        "INSERT INTO app_users (id, username, password_hash, role) VALUES (@id, @username, @hash, @role)",
+        connection, transaction);
+    command.Parameters.AddWithValue("id", id);
+    command.Parameters.AddWithValue("username", username);
+    command.Parameters.AddWithValue("hash", PasswordHash.Create(request.Password));
+    command.Parameters.AddWithValue("role", role.ToString());
+    try
+    {
+        await command.ExecuteNonQueryAsync();
+        await Audit.WriteAsync(connection, transaction, actorId, "user.created", "user", id);
+        await transaction.CommitAsync();
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+    {
+        return Results.Conflict(new { error = "A user with that username already exists." });
+    }
+    return Results.Created($"/api/users/{id}", new { id, username, role = role.ToString() });
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapGet("/activity", async (int? limit, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var pageSize = Math.Clamp(limit ?? 50, 1, 100);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand("""
+        SELECT a.id, u.username, a.action, a.entity, a.entity_id, a.created_at
+        FROM activity_logs a JOIN app_users u ON u.id = a.actor_id
+        ORDER BY a.created_at DESC LIMIT @limit
+        """, connection);
+    command.Parameters.AddWithValue("limit", pageSize);
+    await using var reader = await command.ExecuteReaderAsync();
+    var entries = new List<object>();
+    while (await reader.ReadAsync())
+        entries.Add(new { Id = reader.GetGuid(0), Username = reader.GetString(1), Action = reader.GetString(2), Entity = reader.GetString(3), EntityId = reader.GetGuid(4), CreatedAt = reader.GetFieldValue<DateTimeOffset>(5) });
+    return Results.Ok(entries);
+}).RequireAuthorization("Management");
+
+api.MapGet("/customers", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand("""
+        SELECT c.id, c.name, c.phone, c.created_at, COUNT(o.id), MAX(o.created_at)
+        FROM customers c
+        LEFT JOIN orders o ON o.customer_id = c.id
+        GROUP BY c.id
+        ORDER BY MAX(o.created_at) DESC NULLS LAST, c.name
+        """, connection);
+    await using var reader = await command.ExecuteReaderAsync();
+    var customers = new List<CustomerResponse>();
+    while (await reader.ReadAsync())
+        customers.Add(new CustomerResponse(
+            reader.GetGuid(0), reader.GetString(1), reader.GetString(2),
+            reader.GetFieldValue<DateTimeOffset>(3), reader.GetInt64(4),
+            reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5)));
+    return Results.Ok(customers);
+}).RequireAuthorization("Management");
+
+api.MapGet("/customers/{id:guid}/orders", async (Guid id, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand("""
+        SELECT o.id, o.order_number, o.order_type, o.table_id, o.status, o.subtotal,
+               o.discount_amount, o.total, o.created_at, o.customer_name, o.customer_phone,
+               o.fulfillment_details, o.paid_at IS NOT NULL,
+               i.menu_item_id, i.item_name, i.quantity, i.unit_price, i.notes
+        FROM orders o
+        LEFT JOIN order_items i ON i.order_id = o.id
+        WHERE o.customer_id = @customer
+        ORDER BY o.created_at DESC, i.item_name
+        """, connection);
+    command.Parameters.AddWithValue("customer", id);
+    await using var reader = await command.ExecuteReaderAsync();
+    var orders = new Dictionary<Guid, MutableOrderResponse>();
+    while (await reader.ReadAsync())
+    {
+        var orderId = reader.GetGuid(0);
+        if (!orders.TryGetValue(orderId, out var order))
+        {
+            order = new MutableOrderResponse(
+                orderId, reader.GetInt64(1), Enum.Parse<OrderType>(reader.GetString(2)),
+                reader.IsDBNull(3) ? null : reader.GetGuid(3),
+                Enum.Parse<OrderStatus>(reader.GetString(4)), reader.GetDecimal(5),
+                reader.GetDecimal(6), reader.GetDecimal(7), reader.GetFieldValue<DateTimeOffset>(8), [],
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+                reader.IsDBNull(10) ? null : reader.GetString(10),
+                reader.GetString(11), reader.GetBoolean(12));
+            orders[orderId] = order;
+        }
+        if (!reader.IsDBNull(13))
+            order.Items.Add(new OrderLineResponse(
+                reader.GetGuid(13), reader.GetString(14), reader.GetInt32(15),
+                reader.GetDecimal(16), reader.GetString(17)));
+    }
+    return Results.Ok(orders.Values.Select(order => order.ToResponse()));
+}).RequireAuthorization("Management");
+
+api.MapGet("/menu", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    const string sql = """
+        SELECT c.id, c.name, c.sort_order,
+               i.id, i.name, i.description, i.price, i.image_url, i.is_available
+        FROM menu_categories c
+        LEFT JOIN menu_items i ON i.category_id = c.id
+        ORDER BY c.sort_order, c.name, i.name
+        """;
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand(sql, connection);
+    await using var reader = await command.ExecuteReaderAsync();
+    var categories = new Dictionary<Guid, CategoryResponse>();
+    while (await reader.ReadAsync())
+    {
+        var id = reader.GetGuid(0);
+        if (!categories.TryGetValue(id, out var category))
+        {
+            category = new CategoryResponse(id, reader.GetString(1), reader.GetInt32(2), []);
+            categories.Add(id, category);
+        }
+        if (!reader.IsDBNull(3))
+        {
+            category.Items.Add(new MenuItemResponse(
+                reader.GetGuid(3), reader.GetString(4), reader.GetString(5),
+                reader.GetDecimal(6), reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetBoolean(8)));
+        }
+    }
+    return Results.Ok(categories.Values);
+}).RequireAuthorization();
+
+api.MapPost("/menu/categories", async (CategoryRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Name))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = ["Category name is required."] });
+
+    var id = Guid.NewGuid();
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var command = new NpgsqlCommand(
+        "INSERT INTO menu_categories (id, name, sort_order) VALUES (@id, @name, @sort) RETURNING id, name, sort_order",
+        connection, transaction);
+    command.Parameters.AddWithValue("id", id);
+    command.Parameters.AddWithValue("name", request.Name.Trim());
+    command.Parameters.AddWithValue("sort", request.SortOrder);
+    try
+    {
+        await using var reader = await command.ExecuteReaderAsync();
+        await reader.ReadAsync();
+        var category = new { Id = reader.GetGuid(0), Name = reader.GetString(1), SortOrder = reader.GetInt32(2) };
+        await reader.CloseAsync();
+        await Audit.WriteAsync(connection, transaction, actorId, "menu.category_created", "category", id);
+        await transaction.CommitAsync();
+        await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("MenuChanged");
+        return Results.Created($"/api/menu/categories/{id}", category);
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+    {
+        return Results.Conflict(new { error = "A category with that name already exists." });
+    }
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPost("/menu/items", async (MenuItemRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Name) || request.Price is < 0 or > 1_000_000m)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["item"] = ["A name and a price between 0 and 1,000,000 are required."] });
+
+    var id = Guid.NewGuid();
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var command = new NpgsqlCommand("""
+        INSERT INTO menu_items (id, category_id, name, description, price, image_url, is_available)
+        VALUES (@id, @category, @name, @description, @price, @image, @available)
+        """, connection, transaction);
+    command.Parameters.AddWithValue("id", id);
+    command.Parameters.AddWithValue("category", request.CategoryId);
+    command.Parameters.AddWithValue("name", request.Name.Trim());
+    command.Parameters.AddWithValue("description", request.Description?.Trim() ?? "");
+    command.Parameters.AddWithValue("price", request.Price);
+    command.Parameters.AddWithValue("image", NpgsqlDbType.Text, (object?)request.ImageUrl ?? DBNull.Value);
+    command.Parameters.AddWithValue("available", request.IsAvailable);
+    try
+    {
+        await command.ExecuteNonQueryAsync();
+        await Audit.WriteAsync(connection, transaction, actorId, "menu.item_created", "menu_item", id);
+        await transaction.CommitAsync();
+        await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("MenuChanged");
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["categoryId"] = ["The selected category does not exist."] });
+    }
+    return Results.Created($"/api/menu/items/{id}", new { id });
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPut("/menu/items/{id:guid}", async (Guid id, MenuItemRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Name) || request.Price is < 0 or > 1_000_000m)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["item"] = ["A name and a price between 0 and 1,000,000 are required."] });
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var command = new NpgsqlCommand("""
+        UPDATE menu_items SET category_id = @category, name = @name, description = @description,
+            price = @price, image_url = @image, is_available = @available WHERE id = @id
+        """, connection, transaction);
+    command.Parameters.AddWithValue("id", id);
+    command.Parameters.AddWithValue("category", request.CategoryId);
+    command.Parameters.AddWithValue("name", request.Name.Trim());
+    command.Parameters.AddWithValue("description", request.Description?.Trim() ?? "");
+    command.Parameters.AddWithValue("price", request.Price);
+    command.Parameters.AddWithValue("image", NpgsqlDbType.Text, (object?)request.ImageUrl ?? DBNull.Value);
+    command.Parameters.AddWithValue("available", request.IsAvailable);
+    try
+    {
+        if (await command.ExecuteNonQueryAsync() == 0) return Results.NotFound();
+        var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+        await Audit.WriteAsync(connection, transaction, actorId, "menu.item_updated", "menu_item", id);
+        await transaction.CommitAsync();
+        await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("MenuChanged");
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["categoryId"] = ["The selected category does not exist."] });
+    }
+    return Results.NoContent();
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapGet("/tables", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand("""
+        SELECT t.id, t.name, t.seats, t.is_active, t.layout_x, t.layout_y, t.layout_shape, t.layout_room_id,
+               t.layout_visible,
+               (t.manually_occupied OR EXISTS(
+                   SELECT 1 FROM orders o
+                   WHERE o.table_id = t.id AND o.status <> 'Completed' AND o.status <> 'Cancelled'
+               ) OR EXISTS(
+                   SELECT 1 FROM customer_reservations r
+                   WHERE r.table_id = t.id AND r.status = 'Confirmed'
+                     AND now() BETWEEN r.requested_at AND r.requested_at + interval '1 hour'
+               )),
+               t.manually_occupied,
+               EXISTS(
+                   SELECT 1 FROM orders o
+                   WHERE o.table_id = t.id AND o.status <> 'Completed' AND o.status <> 'Cancelled'
+               ),
+               EXISTS(
+                   SELECT 1 FROM customer_reservations r
+                   WHERE r.table_id = t.id AND r.status = 'Confirmed'
+                     AND now() >= r.requested_at - interval '1 hour' AND now() < r.requested_at
+               )
+        FROM dining_tables t ORDER BY t.name
+        """, connection);
+    await using var reader = await command.ExecuteReaderAsync();
+    var tables = new List<TableResponse>();
+    while (await reader.ReadAsync())
+        tables.Add(new TableResponse(
+            reader.GetGuid(0),
+            reader.GetString(1),
+            reader.GetInt32(2),
+            reader.GetBoolean(3),
+            reader.GetBoolean(9),
+            reader.IsDBNull(4) ? null : reader.GetInt32(4),
+            reader.IsDBNull(5) ? null : reader.GetInt32(5),
+            reader.GetString(6),
+            reader.IsDBNull(7) ? null : reader.GetGuid(7),
+            reader.GetBoolean(8),
+            reader.GetBoolean(10),
+            reader.GetBoolean(11),
+            reader.GetBoolean(12)));
+    return Results.Ok(tables);
+}).RequireAuthorization();
+
+api.MapPut("/tables/{id:guid}/occupancy", async (
+    Guid id,
+    TableOccupancyRequest request,
+    ClaimsPrincipal principal,
+    NpgsqlDataSource db,
+    IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand("""
+        UPDATE dining_tables t
+        SET manually_occupied = @occupied
+        WHERE t.id = @id
+          AND (@occupied = true OR NOT EXISTS(
+              SELECT 1 FROM orders o
+              WHERE o.table_id = t.id
+                AND o.status NOT IN ('Completed', 'Cancelled')
+          ))
+        """, connection);
+    command.Parameters.AddWithValue("id", id);
+    command.Parameters.AddWithValue("occupied", request.IsOccupied);
+    if (await command.ExecuteNonQueryAsync() == 0)
+    {
+        await using var existsCommand = new NpgsqlCommand(
+            "SELECT EXISTS(SELECT 1 FROM dining_tables WHERE id = @id)", connection);
+        existsCommand.Parameters.AddWithValue("id", id);
+        if (!(bool)(await existsCommand.ExecuteScalarAsync())!)
+            return Results.NotFound();
+        return Results.Conflict(new { error = "No se puede liberar la mesa mientras tenga un pedido activo." });
+    }
+
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
+    return Results.NoContent();
+}).RequireAuthorization("Pos");
+
+api.MapPut("/tables/layout", async (TableLayoutRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    if (request.Tables is null || request.Tables.Count > 200 ||
+        request.Tables.Any(table => table.X is < 0 or > 980 || table.Y is < 0 or > 10000 ||
+            table.Shape is not ("round" or "square")) ||
+        request.Tables.Select(table => table.Id).Distinct().Count() != request.Tables.Count)
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["tables"] = ["El plano debe incluir hasta 200 mesas, con posiciones dentro del área y una forma válida."]
+        });
+    }
+
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    var roomIds = request.Tables.Where(table => table.RoomId is not null)
+        .Select(table => table.RoomId!.Value.ToString()).Distinct().ToArray();
+    if (roomIds.Length > 0)
+    {
+        await using var roomCommand = new NpgsqlCommand("""
+            SELECT COUNT(DISTINCT item->>'id')
+            FROM restaurants, jsonb_array_elements(floor_plan->'objects') AS items(item)
+            WHERE item->>'kind' = 'room' AND item->>'id' = ANY(@rooms)
+            """, connection, transaction);
+        roomCommand.Parameters.Add("rooms", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = roomIds;
+        if ((long)(await roomCommand.ExecuteScalarAsync())! != roomIds.Length)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["tables"] = ["Una mesa está asignada a un salón que no existe."] });
+    }
+
+    await using (var updateCommand = new NpgsqlCommand("""
+        UPDATE dining_tables
+        SET layout_x = @x, layout_y = @y, layout_shape = @shape, layout_room_id = @room
+        WHERE id = @id
+        """, connection, transaction))
+    {
+        var id = updateCommand.Parameters.Add("id", NpgsqlDbType.Uuid);
+        var x = updateCommand.Parameters.Add("x", NpgsqlDbType.Integer);
+        var y = updateCommand.Parameters.Add("y", NpgsqlDbType.Integer);
+        var shape = updateCommand.Parameters.Add("shape", NpgsqlDbType.Text);
+        var room = updateCommand.Parameters.Add("room", NpgsqlDbType.Uuid);
+        foreach (var table in request.Tables)
+        {
+            id.Value = table.Id;
+            x.Value = table.X;
+            y.Value = table.Y;
+            shape.Value = table.Shape;
+            room.Value = table.RoomId is { } roomId ? roomId : DBNull.Value;
+            if (await updateCommand.ExecuteNonQueryAsync() != 1)
+            {
+                await transaction.RollbackAsync();
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["tables"] = ["Una mesa del plano no existe o no pertenece a este restaurante."]
+                });
+            }
+        }
+    }
+    await transaction.CommitAsync();
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
+    return Results.NoContent();
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapGet("/floor-plan", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand("SELECT floor_plan FROM restaurants", connection);
+    await using var reader = await command.ExecuteReaderAsync();
+    if (!await reader.ReadAsync())
+        return Results.NotFound();
+    var plan = JsonSerializer.Deserialize<FloorPlanDocument>(reader.GetString(0), JsonSerializerOptions.Web);
+    return Results.Ok(plan ?? new FloorPlanDocument([]));
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPut("/floor-plan", async (FloorPlanDocument request, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    if (request.Objects is null || request.Objects.Count > 500 ||
+        request.Objects.Select(item => item.Id).Distinct().Count() != request.Objects.Count ||
+        request.Objects.Any(item =>
+            item.Kind is not ("room" or "wall" or "rectangle" or "circle" or "triangle") ||
+            item.X is < 0 or > 1080 || item.Y is < 0 or > 10000 ||
+            item.Width is < 12 or > 1100 || item.Height is < 12 or > 10000 ||
+            item.X + item.Width > 1100 || item.Y + item.Height > 10000 ||
+            item.Label is { Length: > 60 } ||
+            item.Seats is < 1 or > 100))
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["objects"] = ["El plano contiene formas duplicadas o dimensiones fuera del área permitida."]
+        });
+    }
+
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand(
+        "UPDATE restaurants SET floor_plan = @plan WHERE id = NULLIF(current_setting('app.restaurant_id', true), '')::uuid",
+        connection);
+    command.Parameters.AddWithValue("plan", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(request, JsonSerializerOptions.Web));
+    if (await command.ExecuteNonQueryAsync() != 1)
+        return Results.NotFound();
+    return Results.NoContent();
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPost("/floor-plan/tables", async (MarkFloorShapeAsTableRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    var name = request.Name?.Trim();
+    var isActive = !string.IsNullOrWhiteSpace(name);
+    var activeName = isActive ? name : null;
+    if (request.ObjectId == Guid.Empty || name?.Length > 80 || request.Seats is < 1 or > 100)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["table"] = ["La capacidad debe estar entre 1 y 100 personas y el nombre no puede superar 80 caracteres."] });
+
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var planCommand = new NpgsqlCommand(
+        "SELECT floor_plan FROM restaurants WHERE id = NULLIF(current_setting('app.restaurant_id', true), '')::uuid FOR UPDATE",
+        connection, transaction);
+    await using var planReader = await planCommand.ExecuteReaderAsync();
+    if (!await planReader.ReadAsync())
+        return Results.NotFound();
+    var planJson = planReader.GetString(0);
+    await planReader.CloseAsync();
+
+    var plan = JsonSerializer.Deserialize<FloorPlanDocument>(planJson, JsonSerializerOptions.Web) ?? new FloorPlanDocument([]);
+    var objects = plan.Objects ?? [];
+    var shape = objects.FirstOrDefault(item => item.Id == request.ObjectId);
+    if (shape is null || shape.Kind is "room" or "wall")
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["objectId"] = ["Selecciona un círculo, triángulo o rectángulo para convertirlo en mesa."] });
+    if (shape.TableId is not null)
+        return Results.Conflict(new { error = "Esta forma ya está vinculada a una mesa." });
+
+    var roomId = request.RoomId ?? shape.RoomId;
+    if (roomId is { } selectedRoomId && !objects.Any(item => item.Id == selectedRoomId && item.Kind == "room"))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["roomId"] = ["El salón de esta forma ya no existe."] });
+
+    var tableId = Guid.NewGuid();
+    var tableName = activeName ?? $"Mesa inactiva {tableId.ToString("N")[..8]}";
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    var tableShape = shape.Kind == "circle" ? "round" : "square";
+    var tableX = Math.Min(shape.X, 980);
+    var tableY = shape.Y;
+    var updatedPlan = new FloorPlanDocument(objects
+        .Select(item => item.Id == shape.Id
+            ? item with
+            {
+                TableId = tableId,
+                Label = activeName is null ? null : activeName[..Math.Min(activeName.Length, 60)],
+                Seats = request.Seats,
+                RoomId = roomId
+            }
+            : item)
+        .ToList());
+
+    await using var insertCommand = new NpgsqlCommand("""
+        INSERT INTO dining_tables (id, name, seats, is_active, layout_x, layout_y, layout_shape, layout_room_id)
+        VALUES (@id, @name, @seats, @active, @x, @y, @shape, @room)
+        """, connection, transaction);
+    insertCommand.Parameters.AddWithValue("id", tableId);
+    insertCommand.Parameters.AddWithValue("name", tableName);
+    insertCommand.Parameters.AddWithValue("seats", request.Seats);
+    insertCommand.Parameters.AddWithValue("active", isActive);
+    insertCommand.Parameters.AddWithValue("x", tableX);
+    insertCommand.Parameters.AddWithValue("y", tableY);
+    insertCommand.Parameters.AddWithValue("shape", tableShape);
+    insertCommand.Parameters.AddWithValue("room", roomId is { } selectedRoom ? selectedRoom : DBNull.Value);
+    try
+    {
+        await insertCommand.ExecuteNonQueryAsync();
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+    {
+        return Results.Conflict(new { error = "Ya existe una mesa con ese nombre." });
+    }
+
+    await using var updatePlanCommand = new NpgsqlCommand(
+        "UPDATE restaurants SET floor_plan = @plan WHERE id = NULLIF(current_setting('app.restaurant_id', true), '')::uuid",
+        connection, transaction);
+    updatePlanCommand.Parameters.AddWithValue("plan", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(updatedPlan, JsonSerializerOptions.Web));
+    if (await updatePlanCommand.ExecuteNonQueryAsync() != 1)
+        return Results.NotFound();
+
+    await Audit.WriteAsync(connection, transaction, actorId, "table.created", "table", tableId);
+    await transaction.CommitAsync();
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
+    return Results.Created($"/api/tables/{tableId}",
+        new TableResponse(tableId, tableName, request.Seats, isActive, false, tableX, tableY, tableShape, roomId));
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapDelete("/tables/{id:guid}/floor-plan", async (Guid id, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var hideCommand = new NpgsqlCommand("""
+        UPDATE dining_tables
+        SET layout_visible = false
+        WHERE id = @id AND layout_visible = true
+        """, connection, transaction);
+    hideCommand.Parameters.AddWithValue("id", id);
+    if (await hideCommand.ExecuteNonQueryAsync() != 1)
+        return Results.NotFound();
+
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await Audit.WriteAsync(connection, transaction, actorId, "table.removed_from_floor_plan", "table", id);
+    await transaction.CommitAsync();
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
+    return Results.NoContent();
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPut("/tables/{id:guid}/floor-plan", async (
+    Guid id,
+    RestoreTableRequest request,
+    ClaimsPrincipal principal,
+    NpgsqlDataSource db,
+    IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var tableCommand = new NpgsqlCommand("""
+        SELECT layout_x, layout_y, layout_room_id, layout_visible
+        FROM dining_tables WHERE id = @id FOR UPDATE
+        """, connection, transaction);
+    tableCommand.Parameters.AddWithValue("id", id);
+    await using var tableReader = await tableCommand.ExecuteReaderAsync();
+    if (!await tableReader.ReadAsync())
+        return Results.NotFound();
+    var originalX = tableReader.IsDBNull(0) ? (int?)null : tableReader.GetInt32(0);
+    var originalY = tableReader.IsDBNull(1) ? (int?)null : tableReader.GetInt32(1);
+    var originalRoomId = tableReader.IsDBNull(2) ? (Guid?)null : tableReader.GetGuid(2);
+    var isVisible = tableReader.GetBoolean(3);
+    await tableReader.CloseAsync();
+    if (isVisible)
+        return Results.Conflict(new { error = "Esta mesa ya está visible en el plano." });
+
+    await using var planCommand = new NpgsqlCommand(
+        "SELECT floor_plan FROM restaurants WHERE id = NULLIF(current_setting('app.restaurant_id', true), '')::uuid FOR UPDATE",
+        connection, transaction);
+    var planJson = await planCommand.ExecuteScalarAsync() as string;
+    if (planJson is null)
+        return Results.NotFound();
+
+    var plan = JsonSerializer.Deserialize<FloorPlanDocument>(planJson, JsonSerializerOptions.Web)
+        ?? new FloorPlanDocument([]);
+    var rooms = (plan.Objects ?? []).Where(item => item.Kind == "room").ToList();
+    var roomId = request.RoomId ?? originalRoomId ?? rooms.FirstOrDefault()?.Id;
+    if (request.RoomId is { } requestedRoom && rooms.All(room => room.Id != requestedRoom))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["roomId"] = ["El salón seleccionado no existe."] });
+
+    var occupied = new List<(int X, int Y)>();
+    await using (var occupiedCommand = new NpgsqlCommand("""
+        SELECT layout_x, layout_y FROM dining_tables
+        WHERE layout_visible = true AND id <> @id
+        ORDER BY name
+        """, connection, transaction))
+    {
+        occupiedCommand.Parameters.AddWithValue("id", id);
+        await using var reader = await occupiedCommand.ExecuteReaderAsync();
+        var index = 0;
+        while (await reader.ReadAsync())
+        {
+            occupied.Add((
+                reader.IsDBNull(0) ? 42 + index % 5 * 205 : reader.GetInt32(0),
+                reader.IsDBNull(1) ? 42 + index / 5 * 160 : reader.GetInt32(1)));
+            index++;
+        }
+    }
+
+    (int X, int Y)? position = originalX is { } x && originalY is { } y ? (x, y) : null;
+    if (position is { } existingPosition && occupied.Any(table =>
+        Math.Abs(existingPosition.X - table.X) < 140 && Math.Abs(existingPosition.Y - table.Y) < 130))
+        position = null;
+    position ??= FloorPlanPlacementRules.FindAvailablePosition(occupied);
+    if (position is null)
+        return Results.Conflict(new { error = "No hay espacio disponible para restaurar esta mesa en el plano." });
+
+    var updatedPlan = new FloorPlanDocument((plan.Objects ?? [])
+        .Select(item => item.TableId == id ? item with { RoomId = roomId } : item)
+        .ToList());
+    await using (var updatePlanCommand = new NpgsqlCommand(
+        "UPDATE restaurants SET floor_plan = @plan WHERE id = NULLIF(current_setting('app.restaurant_id', true), '')::uuid",
+        connection, transaction))
+    {
+        updatePlanCommand.Parameters.AddWithValue(
+            "plan", NpgsqlDbType.Jsonb,
+            JsonSerializer.Serialize(updatedPlan, JsonSerializerOptions.Web));
+        if (await updatePlanCommand.ExecuteNonQueryAsync() != 1)
+            return Results.NotFound();
+    }
+
+    await using var restoreCommand = new NpgsqlCommand("""
+        UPDATE dining_tables
+        SET layout_visible = true, layout_x = @x, layout_y = @y, layout_room_id = @room
+        WHERE id = @id AND layout_visible = false
+        """, connection, transaction);
+    restoreCommand.Parameters.AddWithValue("id", id);
+    restoreCommand.Parameters.AddWithValue("x", position.Value.X);
+    restoreCommand.Parameters.AddWithValue("y", position.Value.Y);
+    restoreCommand.Parameters.AddWithValue("room", NpgsqlDbType.Uuid, (object?)roomId ?? DBNull.Value);
+    if (await restoreCommand.ExecuteNonQueryAsync() != 1)
+        return Results.NotFound();
+
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await Audit.WriteAsync(connection, transaction, actorId, "table.restored_to_floor_plan", "table", id);
+    await transaction.CommitAsync();
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
+    return Results.NoContent();
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPut("/tables/{id:guid}", async (Guid id, TableRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Name) || request.Seats is < 1 or > 100 ||
+        request.Shape is not ("round" or "square"))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["table"] = ["Escribe el nombre, entre 1 y 100 puestos y una forma válida."] });
+
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    if (request.RoomId is { } roomId)
+    {
+        await using var roomCommand = new NpgsqlCommand("""
+            SELECT EXISTS (
+                SELECT 1 FROM restaurants,
+                    jsonb_array_elements(floor_plan->'objects') AS items(item)
+                WHERE item->>'id' = @room AND item->>'kind' = 'room'
+            )
+            """, connection);
+        roomCommand.Parameters.AddWithValue("room", roomId.ToString());
+        if (await roomCommand.ExecuteScalarAsync() is not true)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["roomId"] = ["El salón seleccionado no existe."] });
+    }
+
+    await using var command = new NpgsqlCommand("""
+        UPDATE dining_tables SET name = @name, seats = @seats, is_active = @active, layout_shape = @shape, layout_room_id = @room
+        WHERE id = @id
+        """, connection);
+    command.Parameters.AddWithValue("id", id);
+    command.Parameters.AddWithValue("name", request.Name.Trim());
+    command.Parameters.AddWithValue("seats", request.Seats);
+    command.Parameters.AddWithValue("active", !string.IsNullOrWhiteSpace(request.Name));
+    command.Parameters.AddWithValue("shape", request.Shape);
+    command.Parameters.AddWithValue("room", request.RoomId is { } selectedRoom ? selectedRoom : DBNull.Value);
+    try
+    {
+        if (await command.ExecuteNonQueryAsync() != 1)
+            return Results.NotFound();
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+    {
+        return Results.Conflict(new { error = "Ya existe una mesa con ese nombre." });
+    }
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
+    return Results.NoContent();
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPost("/tables", async (TableRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Name) || request.Seats is < 1 or > 100 ||
+        request.Shape is not ("round" or "square"))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["table"] = ["Escribe el nombre de la mesa, un número positivo de puestos y una forma válida."] });
+    var id = Guid.NewGuid();
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    if (request.RoomId is { } roomId)
+    {
+        await using var roomCommand = new NpgsqlCommand("""
+            SELECT EXISTS (
+                SELECT 1 FROM restaurants,
+                    jsonb_array_elements(floor_plan->'objects') AS items(item)
+                WHERE item->>'id' = @room AND item->>'kind' = 'room'
+            )
+            """, connection, transaction);
+        roomCommand.Parameters.AddWithValue("room", roomId.ToString());
+        if (await roomCommand.ExecuteScalarAsync() is not true)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["roomId"] = ["El salón seleccionado no existe."] });
+    }
+
+    await using var command = new NpgsqlCommand(
+        "INSERT INTO dining_tables (id, name, seats, layout_shape, layout_room_id) VALUES (@id, @name, @seats, @shape, @room) RETURNING id, name, seats, is_active, layout_shape, layout_room_id",
+        connection, transaction);
+    command.Parameters.AddWithValue("id", id);
+    command.Parameters.AddWithValue("name", request.Name.Trim());
+    command.Parameters.AddWithValue("seats", request.Seats);
+    command.Parameters.AddWithValue("shape", request.Shape);
+    command.Parameters.AddWithValue("room", request.RoomId is { } selectedRoom ? selectedRoom : DBNull.Value);
+    try
+    {
+        await using var reader = await command.ExecuteReaderAsync();
+        await reader.ReadAsync();
+        var table = new TableResponse(reader.GetGuid(0), reader.GetString(1), reader.GetInt32(2), reader.GetBoolean(3), false, null, null, reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetGuid(5));
+        await reader.CloseAsync();
+        await Audit.WriteAsync(connection, transaction, actorId, "table.created", "table", id);
+        await transaction.CommitAsync();
+        await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
+        return Results.Created($"/api/tables/{id}", table);
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+    {
+        return Results.Conflict(new { error = "A table with that name already exists." });
+    }
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPost("/orders", async (CreateOrderRequest request, ClaimsPrincipal user, NpgsqlDataSource db, IHubContext<KitchenHub> kitchen, IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    if (!Enum.IsDefined(request.Type) || request.Items is null || request.Items.Count == 0 || request.Items.Count > 100)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["order"] = ["Select a valid order type and between 1 and 100 order lines."] });
+    if (request.Type == OrderType.DineIn && request.TableId is null || request.Type != OrderType.DineIn && request.TableId is not null)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["tableId"] = ["Dine-in orders require a table; other order types must not include one."] });
+    if (request.DiscountValue < 0 || request.DiscountValue > (request.DiscountType == DiscountType.Percent ? 100 : 1000000))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["discountValue"] = ["Discount must be non-negative and a percentage cannot exceed 100."] });
+    if (request.Items.Any(item => item is null))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["items"] = ["Order lines cannot be null."] });
+    if (request.Items.Any(item => item.Quantity is < 1 or > 1000 || item.Notes?.Length > 300))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["items"] = ["Each item must have a valid quantity and notes of at most 300 characters."] });
+
+    await using var connection = await TenantDatabase.OpenAsync(db, user);
+    await using var transaction = await connection.BeginTransactionAsync();
+    if (request.TableId is Guid tableId)
+    {
+        await using var tableCommand = new NpgsqlCommand("SELECT is_active FROM dining_tables WHERE id = @id FOR UPDATE", connection, transaction);
+        tableCommand.Parameters.AddWithValue("id", tableId);
+        var active = await tableCommand.ExecuteScalarAsync();
+        if (active is not bool isActive || !isActive)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["tableId"] = ["The selected table is unavailable."] });
+        await using var occupiedCommand = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM orders WHERE table_id = @id AND status NOT IN ('Completed', 'Cancelled'))", connection, transaction);
+        occupiedCommand.Parameters.AddWithValue("id", tableId);
+        if ((bool)(await occupiedCommand.ExecuteScalarAsync())!)
+            return Results.Conflict(new { error = "The selected table already has an active order." });
+    }
+
+    var itemIds = request.Items.Select(item => item.MenuItemId).Distinct().ToArray();
+    await using var itemsCommand = new NpgsqlCommand("""
+        SELECT id, name, price FROM menu_items WHERE id = ANY(@ids) AND is_available = true
+        """, connection, transaction);
+    itemsCommand.Parameters.AddWithValue("ids", itemIds);
+    await using var itemsReader = await itemsCommand.ExecuteReaderAsync();
+    var catalog = new Dictionary<Guid, (string Name, decimal Price)>();
+    while (await itemsReader.ReadAsync())
+        catalog[itemsReader.GetGuid(0)] = (itemsReader.GetString(1), itemsReader.GetDecimal(2));
+    await itemsReader.CloseAsync();
+    if (catalog.Count != itemIds.Length)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["items"] = ["One or more selected menu items are unavailable."] });
+
+    var subtotal = request.Items.Sum(item => catalog[item.MenuItemId].Price * item.Quantity);
+    if (subtotal > 9_999_999_999.99m)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["items"] = ["Order subtotal exceeds the supported maximum."] });
+    var pricing = OrderPricing.Calculate(subtotal, request.DiscountType, request.DiscountValue);
+    var discount = pricing.Discount;
+    var total = pricing.Total;
+    var orderId = Guid.NewGuid();
+    var createdBy = Guid.Parse(user.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using (var orderCommand = new NpgsqlCommand("""
+        INSERT INTO orders (id, order_type, table_id, status, subtotal, discount_type, discount_value,
+            discount_amount, total, created_by)
+        VALUES (@id, @type, @table, 'Pending', @subtotal, @discount_type, @discount_value, @discount, @total, @user)
+        RETURNING order_number
+        """, connection, transaction))
+    {
+        orderCommand.Parameters.AddWithValue("id", orderId);
+        orderCommand.Parameters.AddWithValue("type", request.Type.ToString());
+        orderCommand.Parameters.AddWithValue("table", NpgsqlDbType.Uuid, (object?)request.TableId ?? DBNull.Value);
+        orderCommand.Parameters.AddWithValue("subtotal", subtotal);
+        orderCommand.Parameters.AddWithValue("discount_type", NpgsqlDbType.Text, request.DiscountType is null ? DBNull.Value : request.DiscountType.Value.ToString());
+        orderCommand.Parameters.AddWithValue("discount_value", request.DiscountValue);
+        orderCommand.Parameters.AddWithValue("discount", discount);
+        orderCommand.Parameters.AddWithValue("total", total);
+        orderCommand.Parameters.AddWithValue("user", createdBy);
+        var number = Convert.ToInt64(await orderCommand.ExecuteScalarAsync());
+        foreach (var item in request.Items)
+        {
+            var catalogItem = catalog[item.MenuItemId];
+            await using var lineCommand = new NpgsqlCommand("""
+                INSERT INTO order_items (id, order_id, menu_item_id, item_name, quantity, unit_price, notes)
+                VALUES (@id, @order, @menu_item, @name, @quantity, @price, @notes)
+                """, connection, transaction);
+            lineCommand.Parameters.AddWithValue("id", Guid.NewGuid());
+            lineCommand.Parameters.AddWithValue("order", orderId);
+            lineCommand.Parameters.AddWithValue("menu_item", item.MenuItemId);
+            lineCommand.Parameters.AddWithValue("name", catalogItem.Name);
+            lineCommand.Parameters.AddWithValue("quantity", item.Quantity);
+            lineCommand.Parameters.AddWithValue("price", catalogItem.Price);
+            lineCommand.Parameters.AddWithValue("notes", item.Notes?.Trim() ?? "");
+            await lineCommand.ExecuteNonQueryAsync();
+        }
+        var response = new OrderResponse(orderId, number, request.Type, request.TableId, OrderStatus.Pending, subtotal, discount, total, DateTimeOffset.UtcNow, request.Items.Select(item => new OrderLineResponse(item.MenuItemId, catalog[item.MenuItemId].Name, item.Quantity, catalog[item.MenuItemId].Price, item.Notes ?? "")).ToList());
+        await Audit.WriteAsync(connection, transaction, createdBy, "order.created", "order", orderId);
+        await transaction.CommitAsync();
+        await kitchen.Clients.Group(TenantGroups.Kitchen(user)).SendAsync("OrderCreated", response);
+        await updates.Clients.Group(TenantGroups.Workspace(user)).SendAsync("OrdersChanged");
+        if (request.TableId is Guid occupiedTableId)
+            await updates.Clients.Group(TenantGroups.Workspace(user)).SendAsync("TableChanged", new { id = occupiedTableId, isOccupied = true });
+        return Results.Created($"/api/orders/{orderId}", response);
+    }
+}).RequireAuthorization("Pos");
+
+api.MapGet("/orders", async (string? status, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    if (status is not null && !Enum.TryParse<OrderStatus>(status, true, out _))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["status"] = ["Unknown order status."] });
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand("""
+        SELECT o.id, o.order_number, o.order_type, o.table_id, o.status, o.subtotal, o.discount_amount, o.total, o.created_at,
+               o.customer_name, o.customer_phone, o.fulfillment_details, o.paid_at IS NOT NULL,
+               i.menu_item_id, i.item_name, i.quantity, i.unit_price, i.notes
+        FROM orders o
+        LEFT JOIN order_items i ON i.order_id = o.id
+        WHERE (@status IS NULL OR o.status = @status)
+          AND o.status NOT IN ('Completed', 'Cancelled')
+        ORDER BY o.created_at, i.item_name
+        """, connection);
+    command.Parameters.AddWithValue("status", NpgsqlDbType.Text, (object?)status is null ? DBNull.Value : Enum.Parse<OrderStatus>(status, true).ToString());
+    await using var reader = await command.ExecuteReaderAsync();
+    var orders = new Dictionary<Guid, MutableOrderResponse>();
+    while (await reader.ReadAsync())
+    {
+        var id = reader.GetGuid(0);
+        if (!orders.TryGetValue(id, out var order))
+        {
+            order = new MutableOrderResponse(
+                id, reader.GetInt64(1), Enum.Parse<OrderType>(reader.GetString(2)),
+                reader.IsDBNull(3) ? null : reader.GetGuid(3),
+                Enum.Parse<OrderStatus>(reader.GetString(4)), reader.GetDecimal(5),
+                reader.GetDecimal(6), reader.GetDecimal(7), reader.GetFieldValue<DateTimeOffset>(8), [],
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+                reader.IsDBNull(10) ? null : reader.GetString(10),
+                reader.GetString(11), reader.GetBoolean(12));
+            orders[id] = order;
+        }
+        if (!reader.IsDBNull(13))
+            order.Items.Add(new OrderLineResponse(reader.GetGuid(13), reader.GetString(14), reader.GetInt32(15), reader.GetDecimal(16), reader.GetString(17)));
+    }
+    return Results.Ok(orders.Values.Select(order => order.ToResponse()));
+}).RequireAuthorization("Orders");
+
+api.MapPatch("/orders/{id:guid}/status", async (Guid id, UpdateOrderStatusRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<KitchenHub> kitchen, IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    if (!Enum.IsDefined(request.Status) || request.Status is OrderStatus.Completed or OrderStatus.Cancelled)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["status"] = ["Select Pending, Preparing, Ready, or Served."] });
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var currentCommand = new NpgsqlCommand("""
+        SELECT o.status, o.order_number, EXISTS(SELECT 1 FROM payments p WHERE p.order_id = o.id), o.table_id
+        FROM orders o WHERE o.id = @id FOR UPDATE
+        """, connection, transaction);
+    currentCommand.Parameters.AddWithValue("id", id);
+    await using var currentReader = await currentCommand.ExecuteReaderAsync();
+    if (!await currentReader.ReadAsync()) return Results.NotFound();
+    var currentStatus = Enum.Parse<OrderStatus>(currentReader.GetString(0));
+    var orderNumber = currentReader.GetInt64(1);
+    var isPaid = currentReader.GetBoolean(2);
+    Guid? tableId = currentReader.IsDBNull(3) ? null : currentReader.GetGuid(3);
+    await currentReader.CloseAsync();
+    var nextExpected = currentStatus switch
+    {
+        OrderStatus.Pending => OrderStatus.Preparing,
+        OrderStatus.Preparing => OrderStatus.Ready,
+        OrderStatus.Ready => OrderStatus.Served,
+        _ => (OrderStatus?)null
+    };
+    if (nextExpected != request.Status)
+        return Results.Conflict(new { error = $"Order must move from {currentStatus} to its next workflow status." });
+    var finalStatus = request.Status == OrderStatus.Served && isPaid ? OrderStatus.Completed : request.Status;
+    await using var updateCommand = new NpgsqlCommand("UPDATE orders SET status = @status WHERE id = @id", connection, transaction);
+    updateCommand.Parameters.AddWithValue("status", finalStatus.ToString());
+    updateCommand.Parameters.AddWithValue("id", id);
+    await updateCommand.ExecuteNonQueryAsync();
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await Audit.WriteAsync(connection, transaction, actorId, $"order.status_{request.Status.ToString().ToLowerInvariant()}", "order", id);
+    await transaction.CommitAsync();
+    await kitchen.Clients.Group(TenantGroups.Kitchen(principal)).SendAsync("OrderStatusChanged", new { id, status = request.Status });
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("OrdersChanged");
+    if (finalStatus == OrderStatus.Completed)
+    {
+        await kitchen.Clients.Group(TenantGroups.Kitchen(principal)).SendAsync("OrderStatusChanged", new { id, status = finalStatus });
+        if (tableId is Guid completedTableId)
+            await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TableChanged", new { id = completedTableId, isOccupied = false });
+    }
+    return Results.Ok(new { id, orderNumber, status = finalStatus });
+}).RequireAuthorization("KitchenUpdate");
+
+api.MapPost("/orders/{id:guid}/checkout", async (Guid id, CheckoutRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<KitchenHub> kitchen, IHubContext<RestaurantUpdatesHub> updates) =>
+{
+    if (!Enum.IsDefined(request.Method))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["method"] = ["Payment method must be Cash or Card."] });
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var command = new NpgsqlCommand("""
+        SELECT o.total, o.status, p.method, p.amount, o.table_id
+        FROM orders o LEFT JOIN payments p ON p.order_id = o.id
+        WHERE o.id = @id FOR UPDATE OF o
+        """, connection, transaction);
+    command.Parameters.AddWithValue("id", id);
+    await using var reader = await command.ExecuteReaderAsync();
+    if (!await reader.ReadAsync()) return Results.NotFound();
+    var total = reader.GetDecimal(0);
+    var currentStatus = Enum.Parse<OrderStatus>(reader.GetString(1));
+    var alreadyPaid = !reader.IsDBNull(2);
+    var existingMethod = alreadyPaid ? Enum.Parse<PaymentMethod>(reader.GetString(2)) : (PaymentMethod?)null;
+    var existingAmount = alreadyPaid ? reader.GetDecimal(3) : 0m;
+    Guid? tableId = reader.IsDBNull(4) ? null : reader.GetGuid(4);
+    await reader.CloseAsync();
+    if (alreadyPaid)
+    {
+        if (currentStatus == OrderStatus.Completed && tableId is Guid completedTableId)
+            await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TableChanged", new { id = completedTableId, isOccupied = false });
+        return Results.Ok(new { orderId = id, status = currentStatus, amount = existingAmount, method = existingMethod, alreadyRecorded = true });
+    }
+    if (currentStatus is OrderStatus.Completed or OrderStatus.Cancelled)
+        return Results.Conflict(new { error = "This order is already closed." });
+    var finalStatus = currentStatus == OrderStatus.Served ? OrderStatus.Completed : currentStatus;
+    await using var updateCommand = new NpgsqlCommand(
+        "UPDATE orders SET paid_at = now(), status = @status WHERE id = @id",
+        connection, transaction);
+    updateCommand.Parameters.AddWithValue("status", finalStatus.ToString());
+    updateCommand.Parameters.AddWithValue("id", id);
+    await updateCommand.ExecuteNonQueryAsync();
+    await using var paymentCommand = new NpgsqlCommand(
+        "INSERT INTO payments (id, order_id, method, amount) VALUES (@id, @order, @method, @amount)",
+        connection, transaction);
+    paymentCommand.Parameters.AddWithValue("id", Guid.NewGuid());
+    paymentCommand.Parameters.AddWithValue("order", id);
+    paymentCommand.Parameters.AddWithValue("method", request.Method.ToString());
+    paymentCommand.Parameters.AddWithValue("amount", total);
+    await paymentCommand.ExecuteNonQueryAsync();
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await Audit.WriteAsync(connection, transaction, actorId, "order.checked_out", "order", id);
+    await transaction.CommitAsync();
+    await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("OrdersChanged");
+    if (finalStatus == OrderStatus.Completed)
+    {
+        await kitchen.Clients.Group(TenantGroups.Kitchen(principal)).SendAsync("OrderStatusChanged", new { id, status = finalStatus });
+        if (tableId is Guid completedTableId)
+            await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TableChanged", new { id = completedTableId, isOccupied = false });
+    }
+    return Results.Ok(new { orderId = id, status = finalStatus, amount = total, method = request.Method });
+}).RequireAuthorization("Pos");
+
+api.MapGet("/reports/daily", async (DateOnly? date, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var timeZoneId = app.Configuration["Reports:TimeZone"] ?? "UTC";
+    TimeZoneInfo timeZone;
+    try
+    {
+        timeZone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+    }
+    catch (TimeZoneNotFoundException ex)
+    {
+        throw new InvalidOperationException($"Reports__TimeZone '{timeZoneId}' is not a valid time zone identifier.", ex);
+    }
+    var day = date ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, timeZone).DateTime);
+    var startLocal = DateTime.SpecifyKind(day.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+    var endLocal = DateTime.SpecifyKind(day.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+    var start = TimeZoneInfo.ConvertTimeToUtc(startLocal, timeZone);
+    var end = TimeZoneInfo.ConvertTimeToUtc(endLocal, timeZone);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var command = new NpgsqlCommand("""
+        SELECT COUNT(*), COALESCE(SUM(o.total), 0), COALESCE(SUM(o.discount_amount), 0),
+               COALESCE(SUM(CASE WHEN p.method = 'Cash' THEN p.amount ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN p.method = 'Card' THEN p.amount ELSE 0 END), 0)
+        FROM orders o LEFT JOIN payments p ON p.order_id = o.id
+        WHERE o.paid_at >= @start AND o.paid_at < @end
+        """, connection);
+    command.Parameters.AddWithValue("start", start);
+    command.Parameters.AddWithValue("end", end);
+    await using var reader = await command.ExecuteReaderAsync();
+    await reader.ReadAsync();
+    return Results.Ok(new DailyReport(day, reader.GetInt64(0), reader.GetDecimal(1), reader.GetDecimal(2), reader.GetDecimal(3), reader.GetDecimal(4)));
+}).RequireAuthorization("Management");
+
+app.MapHub<KitchenHub>("/hubs/kitchen").RequireAuthorization("KitchenDisplay");
+app.MapHub<RestaurantUpdatesHub>("/hubs/updates").RequireAuthorization("Orders");
+app.Run();
+
+public partial class Program { }
+
+public sealed class KitchenHub : Hub
+{
+    public override async Task OnConnectedAsync()
+    {
+        var restaurantId = Guid.Parse(Context.User!.FindFirstValue("restaurant_id")!);
+        await Groups.AddToGroupAsync(Context.ConnectionId, TenantGroups.Kitchen(restaurantId));
+        await base.OnConnectedAsync();
+    }
+}
+
+public sealed class RestaurantUpdatesHub : Hub
+{
+    public override async Task OnConnectedAsync()
+    {
+        var restaurantId = Guid.Parse(Context.User!.FindFirstValue("restaurant_id")!);
+        await Groups.AddToGroupAsync(Context.ConnectionId, TenantGroups.Workspace(restaurantId));
+        await base.OnConnectedAsync();
+    }
+}
+
+static class Database
+{
+    public static async Task InitializeAsync(NpgsqlDataSource db)
+    {
+        var migrationsDirectory = Path.Combine(AppContext.BaseDirectory, "Migrations");
+        var migrations = Directory.GetFiles(migrationsDirectory, "*.sql").Order(StringComparer.Ordinal).ToArray();
+        if (migrations.Length == 0)
+            throw new DirectoryNotFoundException($"No database migrations were found in '{migrationsDirectory}'.");
+        await using var connection = await db.OpenConnectionAsync();
+        foreach (var migrationPath in migrations)
+        {
+            await using var migration = new NpgsqlCommand(await File.ReadAllTextAsync(migrationPath), connection);
+            await migration.ExecuteNonQueryAsync();
+        }
+    }
+}
+
+static class TenantDatabase
+{
+    public static Task<NpgsqlConnection> OpenAsync(NpgsqlDataSource db, ClaimsPrincipal principal)
+    {
+        var restaurantId = principal.FindFirstValue("restaurant_id");
+        if (!Guid.TryParse(restaurantId, out var tenantId))
+            throw new UnauthorizedAccessException("The session is missing a valid restaurant identity. Sign in again.");
+        return OpenForRestaurantAsync(db, tenantId);
+    }
+
+    public static Task<NpgsqlConnection> OpenForLoginAsync(NpgsqlDataSource db, string username) =>
+        OpenWithContextAsync(db, "", username);
+
+    public static Task<NpgsqlConnection> OpenForRestaurantAsync(NpgsqlDataSource db, Guid restaurantId) =>
+        OpenWithContextAsync(db, restaurantId.ToString(), "");
+
+    public static Task<NpgsqlConnection> OpenForCustomerAuthAsync(NpgsqlDataSource db) =>
+        OpenWithContextAsync(db, "", "", "", "true");
+
+    public static Task<NpgsqlConnection> OpenForPublicDirectoryAsync(NpgsqlDataSource db) =>
+        OpenWithContextAsync(db, "", "", "", "false");
+
+    public static Task<NpgsqlConnection> OpenForCustomerIdentityAsync(NpgsqlDataSource db, Guid customerIdentityId) =>
+        OpenWithContextAsync(db, "", "", customerIdentityId.ToString(), "false");
+
+    public static Task<NpgsqlConnection> OpenForCustomerAsync(NpgsqlDataSource db, Guid restaurantId, Guid customerIdentityId) =>
+        OpenWithContextAsync(db, restaurantId.ToString(), "", customerIdentityId.ToString(), "false");
+
+    private static async Task<NpgsqlConnection> OpenWithContextAsync(
+        NpgsqlDataSource db,
+        string restaurantId,
+        string username,
+        string customerIdentityId = "",
+        string customerAuth = "false")
+    {
+        var connection = await db.OpenConnectionAsync();
+        try
+        {
+            await using var command = new NpgsqlCommand(
+                """
+                SELECT set_config('app.restaurant_id', @restaurant, false),
+                       set_config('app.login_username', @username, false),
+                       set_config('app.customer_identity_id', @identity, false),
+                       set_config('app.customer_auth', @customer_auth, false)
+                """,
+                connection);
+            command.Parameters.AddWithValue("restaurant", restaurantId);
+            command.Parameters.AddWithValue("username", username);
+            command.Parameters.AddWithValue("identity", customerIdentityId);
+            command.Parameters.AddWithValue("customer_auth", customerAuth);
+            await command.ExecuteNonQueryAsync();
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+}
+
+static class TenantGroups
+{
+    public static string Kitchen(ClaimsPrincipal principal) => $"restaurant:{GetId(principal)}:kitchen";
+    public static string Workspace(ClaimsPrincipal principal) => $"restaurant:{GetId(principal)}:workspace";
+    public static string Kitchen(Guid restaurantId) => $"restaurant:{restaurantId}:kitchen";
+    public static string Workspace(Guid restaurantId) => $"restaurant:{restaurantId}:workspace";
+
+    private static Guid GetId(ClaimsPrincipal principal) =>
+        Guid.TryParse(principal.FindFirstValue("restaurant_id"), out var id)
+            ? id
+            : throw new UnauthorizedAccessException("The session is missing a valid restaurant identity.");
+}
+
+static class AuthToken
+{
+    public static string Create(Guid userId, string username, string role, Guid restaurantId, string signingKey)
+    {
+        return CreateToken(
+            [
+                new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()),
+                new Claim(JwtRegisteredClaimNames.UniqueName, username),
+                new Claim("role", role),
+                new Claim("restaurant_id", restaurantId.ToString())
+            ],
+            signingKey);
+    }
+
+    public static string CreateCustomer(Guid customerIdentityId, string email, string signingKey) =>
+        CreateToken(
+            [
+                new Claim(JwtRegisteredClaimNames.Sub, customerIdentityId.ToString()),
+                new Claim(JwtRegisteredClaimNames.UniqueName, email),
+                new Claim("role", "Customer")
+            ],
+            signingKey);
+
+    private static string CreateToken(IEnumerable<Claim> claims, string signingKey)
+    {
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey));
+        var token = new JwtSecurityToken(
+            issuer: "mesa-cloud",
+            audience: "mesa-cloud-pwa",
+            claims: claims,
+            expires: DateTime.UtcNow.AddHours(8),
+            signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+}
+
+public static class AccountIdentity
+{
+    public static string NormalizeUsername(string? username) => username?.Trim() ?? "";
+    public static bool IsValidUsername(string username) =>
+        username.Length is >= 3 and <= 80 &&
+        username.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_');
+}
+
+public static class CustomerContactRules
+{
+    public static string NormalizePhone(string? phone)
+    {
+        var value = phone?.Trim() ?? "";
+        var digits = string.Concat(value.Where(char.IsAsciiDigit));
+        return value.StartsWith('+') ? $"+{digits}" : digits;
+    }
+
+    public static bool IsValidPhone(string? phone)
+    {
+        var value = phone?.Trim() ?? "";
+        var digitCount = value.Count(char.IsAsciiDigit);
+        return digitCount is >= 7 and <= 15 &&
+            value.All(character => char.IsAsciiDigit(character) || character is '+' or ' ' or '-' or '(' or ')' or '.') &&
+            value.Count(character => character == '+') <= 1 &&
+            (value.IndexOf('+') is -1 or 0);
+    }
+}
+
+public enum TableReservationCheck { Ok, NotFound, OverCapacity, Busy }
+
+public static class ReservationTables
+{
+    // Una reserva bloquea la mesa desde 1 h antes hasta 1 h después; dos reservas chocan si esos bloques se cruzan.
+    public static async Task<TableReservationCheck> CheckAsync(
+        NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid tableId,
+        DateTimeOffset requestedAt, int partySize, bool lockRow)
+    {
+        await using var command = new NpgsqlCommand($"""
+            SELECT t.seats,
+                   t.manually_occupied OR EXISTS(
+                       SELECT 1 FROM orders o
+                       WHERE o.table_id = t.id
+                         AND o.status <> 'Completed'
+                         AND o.status <> 'Cancelled'
+                   ),
+                   EXISTS(
+                       SELECT 1 FROM customer_reservations r
+                       WHERE r.table_id = t.id
+                         AND r.status = 'Confirmed'
+                         AND r.requested_at + interval '1 hour' >= @requested_at - interval '1 hour'
+                         AND r.requested_at - interval '1 hour' <= @requested_at + interval '1 hour'
+                   )
+            FROM dining_tables t
+            WHERE t.id = @table_id
+              AND t.is_active = true
+              AND t.layout_visible = true
+            {(lockRow ? "FOR UPDATE" : "")}
+            """, connection, transaction);
+        command.Parameters.AddWithValue("table_id", tableId);
+        command.Parameters.AddWithValue("requested_at", requestedAt);
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+            return TableReservationCheck.NotFound;
+        if (partySize > reader.GetInt32(0))
+            return TableReservationCheck.OverCapacity;
+        return reader.GetBoolean(1) || reader.GetBoolean(2) ? TableReservationCheck.Busy : TableReservationCheck.Ok;
+    }
+}
+
+public static class StaffReservationRules
+{
+    public static string? Validate(string name, string? phone, int partySize, DateTimeOffset requestedAt, string notes, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 120)
+            return "Indica el nombre de quien reserva.";
+        if (!CustomerContactRules.IsValidPhone(phone))
+            return "Indica un teléfono válido.";
+        if (partySize is < 1 or > 20)
+            return "Indica entre 1 y 20 personas.";
+        if (notes.Length > 500)
+            return "Las notas no pueden superar 500 caracteres.";
+        if (requestedAt < now.AddMinutes(-5) || requestedAt > now.AddDays(180))
+            return "Elige una fecha desde ahora hasta 6 meses.";
+        return null;
+    }
+}
+
+public static class FloorPlanPlacementRules
+{
+    public static (int X, int Y)? FindAvailablePosition(IEnumerable<(int X, int Y)> occupied)
+    {
+        var existing = occupied.ToList();
+        foreach (var index in Enumerable.Range(0, 200))
+        {
+            var candidate = (X: 42 + index % 5 * 205, Y: 42 + index / 5 * 160);
+            if (existing.All(table =>
+                Math.Abs(candidate.X - table.X) >= 140 || Math.Abs(candidate.Y - table.Y) >= 130))
+                return candidate;
+        }
+        return null;
+    }
+}
+
+static class Audit
+{
+    public static async Task WriteAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid actorId, string action, string entity, Guid entityId)
+    {
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO activity_logs (id, actor_id, action, entity, entity_id)
+            VALUES (@id, @actor, @action, @entity, @entity_id)
+            """, connection, transaction);
+        command.Parameters.AddWithValue("id", Guid.NewGuid());
+        command.Parameters.AddWithValue("actor", actorId);
+        command.Parameters.AddWithValue("action", action);
+        command.Parameters.AddWithValue("entity", entity);
+        command.Parameters.AddWithValue("entity_id", entityId);
+        await command.ExecuteNonQueryAsync();
+    }
+}
+
+public static class PasswordHash
+{
+    private const int Iterations = 210_000;
+
+    public static string Create(string password)
+    {
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32);
+        return $"{Iterations}.{Convert.ToBase64String(salt)}.{Convert.ToBase64String(hash)}";
+    }
+
+    public static bool Verify(string password, string encoded)
+    {
+        var parts = encoded.Split('.');
+        if (parts.Length != 3 || !int.TryParse(parts[0], out var iterations) || iterations < 100_000 || iterations > 1_000_000)
+            return false;
+        try
+        {
+            var salt = Convert.FromBase64String(parts[1]);
+            var expected = Convert.FromBase64String(parts[2]);
+            var actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, expected.Length);
+            return CryptographicOperations.FixedTimeEquals(actual, expected);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+}
+
+public static class CustomerAccountRules
+{
+    public static string NormalizeEmail(string? email) => email?.Trim().ToLowerInvariant() ?? "";
+    public static bool IsValidPassword(string? password) => password is { Length: >= 12 and <= 256 };
+
+    public static bool IsValidEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email) || email.Length > 254)
+            return false;
+        try
+        {
+            return new MailAddress(email).Address.Equals(email, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+}
+
+static class PublicOrderIdempotency
+{
+    public static bool TryGetSubmissionId(HttpRequest request, out Guid? submissionId)
+    {
+        submissionId = null;
+        if (!request.Headers.TryGetValue("Idempotency-Key", out var values))
+            return true;
+        if (values.Count != 1 || !Guid.TryParse(values[0], out var parsedSubmissionId))
+            return false;
+        submissionId = parsedSubmissionId;
+        return true;
+    }
+
+    public static async Task LockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid submissionId)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@submission, 0))",
+            connection,
+            transaction);
+        command.Parameters.AddWithValue("submission", submissionId.ToString());
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public static async Task<OrderResponse?> FindAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid submissionId,
+        Guid? customerIdentityId)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT o.id, o.order_number, o.order_type, o.table_id, o.status, o.subtotal,
+                   o.discount_amount, o.total, o.created_at, o.customer_name, o.customer_phone,
+                   o.fulfillment_details, o.paid_at IS NOT NULL,
+                   i.menu_item_id, i.item_name, i.quantity, i.unit_price, i.notes
+            FROM orders o
+            LEFT JOIN order_items i ON i.order_id = o.id
+            WHERE o.public_submission_id = @submission
+              AND o.customer_identity_id IS NOT DISTINCT FROM @identity
+              AND o.customer_account_id IS NULL
+            ORDER BY i.item_name
+            """, connection, transaction);
+        command.Parameters.AddWithValue("submission", submissionId);
+        command.Parameters.Add(new NpgsqlParameter("identity", NpgsqlDbType.Uuid)
+        {
+            Value = (object?)customerIdentityId ?? DBNull.Value
+        });
+        await using var reader = await command.ExecuteReaderAsync();
+        MutableOrderResponse? order = null;
+        while (await reader.ReadAsync())
+        {
+            if (order is null)
+            {
+                order = new MutableOrderResponse(
+                    reader.GetGuid(0), reader.GetInt64(1), Enum.Parse<OrderType>(reader.GetString(2)),
+                    reader.IsDBNull(3) ? null : reader.GetGuid(3),
+                    Enum.Parse<OrderStatus>(reader.GetString(4)), reader.GetDecimal(5),
+                    reader.GetDecimal(6), reader.GetDecimal(7), reader.GetFieldValue<DateTimeOffset>(8), [],
+                    reader.IsDBNull(9) ? null : reader.GetString(9),
+                    reader.IsDBNull(10) ? null : reader.GetString(10),
+                    reader.GetString(11), reader.GetBoolean(12));
+            }
+            if (!reader.IsDBNull(13))
+                order.Items.Add(new OrderLineResponse(
+                    reader.GetGuid(13), reader.GetString(14), reader.GetInt32(15),
+                    reader.GetDecimal(16), reader.GetString(17)));
+        }
+        return order?.ToResponse();
+    }
+}
+
+public static class OrderPricing
+{
+    public static PricingResult Calculate(decimal subtotal, DiscountType? discountType, decimal discountValue)
+    {
+        var discount = discountType switch
+        {
+            DiscountType.Fixed => Math.Min(discountValue, subtotal),
+            DiscountType.Percent => decimal.Round(subtotal * discountValue / 100m, 2, MidpointRounding.AwayFromZero),
+            _ => 0m
+        };
+        return new PricingResult(discount, Math.Max(0m, subtotal - discount));
+    }
+}
+
+public sealed record PricingResult(decimal Discount, decimal Total);
+
+public sealed record LoginRequest(string Username, string Password);
+public sealed record LoginResponse(string Token, string Username, string Role, string RestaurantName, Guid RestaurantId);
+public sealed record RegisterRequest(string RestaurantName, string Username, string Password);
+public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
+public sealed record CreateUserRequest(string Username, string Password, string Role);
+public sealed record CategoryRequest(string Name, int SortOrder = 0);
+public sealed record MenuItemRequest(Guid CategoryId, string Name, string? Description, decimal Price, string? ImageUrl, bool IsAvailable = true);
+public sealed record MenuItemResponse(Guid Id, string Name, string Description, decimal Price, string? ImageUrl, bool IsAvailable);
+public sealed record CategoryResponse(Guid Id, string Name, int SortOrder, List<MenuItemResponse> Items);
+public sealed record PublicMenuResponse(string RestaurantName, List<CategoryResponse> Categories);
+public sealed record PublicRestaurantResponse(Guid Id, string Name);
+public sealed record PublicOrderRequest(string Name, string Phone, OrderType Type, string? DeliveryAddress, List<CreateOrderLineRequest>? Items);
+public sealed record CustomerRegisterRequest(string? Name, string? Phone, string? Email, string? Password);
+public sealed record CustomerLoginRequest(string? Email, string? Password);
+public sealed record CustomerLoginResponse(string Token, Guid AccountId, string Email, string Name, string Phone);
+public sealed record CustomerCreateOrderRequest(OrderType Type, string? DeliveryAddress, List<CreateOrderLineRequest>? Items);
+public sealed record CustomerRestaurantResponse(Guid Id, string Name, bool IsListedInDirectory);
+public sealed record CustomerReservationRequest(string? Name, string? Phone, DateTimeOffset RequestedAt, int PartySize, string? Notes, Guid? TableId = null);
+public sealed record CustomerReservationStatusRequest(string Status);
+public sealed record StaffReservationRequest(string? Name, string? Phone, DateTimeOffset RequestedAt, int PartySize, string? Notes);
+public sealed record CustomerReservationResponse(
+    Guid Id, Guid RestaurantId, Guid? CustomerIdentityId, string Name, string Phone,
+    DateTimeOffset RequestedAt, int PartySize, string Notes, string Status, DateTimeOffset CreatedAt,
+    Guid? TableId = null, string? TableName = null, string? RestaurantName = null, string Source = "Customer");
+public sealed record PublicTableResponse(
+    Guid Id, string Name, int Seats, int? X, int? Y, string Shape, Guid? RoomId, bool IsOccupied);
+public sealed record PublicFloorPlanResponse(List<FloorPlanObject> Objects, List<PublicTableResponse> Tables);
+public sealed record DirectoryVisibilityRequest(bool IsListed);
+public sealed record DirectoryVisibilityResponse(bool IsListed);
+public sealed record CustomerResponse(Guid Id, string Name, string Phone, DateTimeOffset CreatedAt, long OrderCount, DateTimeOffset? LastOrderAt);
+public sealed record TableRequest(string Name, int Seats = 2, string Shape = "round", Guid? RoomId = null);
+public sealed record MarkFloorShapeAsTableRequest(Guid ObjectId, string? Name, int Seats, Guid? RoomId = null);
+public sealed record TablePlacementRequest(Guid Id, int X, int Y, string Shape, Guid? RoomId = null);
+public sealed record TableLayoutRequest(List<TablePlacementRequest>? Tables);
+public sealed record RestoreTableRequest(Guid? RoomId = null);
+public sealed record TableOccupancyRequest(bool IsOccupied);
+public sealed record TableResponse(
+    Guid Id, string Name, int Seats, bool IsActive, bool IsOccupied, int? X, int? Y,
+    string Shape, Guid? RoomId, bool IsVisibleInFloorPlan = true,
+    bool IsManuallyOccupied = false, bool HasActiveOrder = false, bool IsReserved = false);
+public sealed record FloorPlanObject(Guid Id, string Kind, int X, int Y, int Width, int Height, string? Label, Guid? RoomId = null, Guid? TableId = null, int? Seats = null);
+public sealed record FloorPlanDocument(List<FloorPlanObject>? Objects);
+public sealed record CreateOrderRequest(OrderType Type, Guid? TableId, List<CreateOrderLineRequest> Items, DiscountType? DiscountType = null, decimal DiscountValue = 0);
+public sealed record CreateOrderLineRequest(Guid MenuItemId, int Quantity, string? Notes);
+public sealed record OrderLineResponse(Guid MenuItemId, string Name, int Quantity, decimal UnitPrice, string Notes);
+public sealed record OrderResponse(
+    Guid Id, long Number, OrderType Type, Guid? TableId, OrderStatus Status,
+    decimal Subtotal, decimal Discount, decimal Total, DateTimeOffset CreatedAt,
+    List<OrderLineResponse> Items, string? CustomerName = null, string? CustomerPhone = null,
+    string FulfillmentDetails = "", bool IsPaid = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RestaurantName = null);
+public sealed class MutableOrderResponse(
+    Guid id, long number, OrderType type, Guid? tableId, OrderStatus status,
+    decimal subtotal, decimal discount, decimal total, DateTimeOffset createdAt,
+    List<OrderLineResponse> items, string? customerName = null, string? customerPhone = null,
+    string fulfillmentDetails = "", bool isPaid = false)
+{
+    public List<OrderLineResponse> Items { get; } = items;
+    public OrderResponse ToResponse() => new(
+        id, number, type, tableId, status, subtotal, discount, total, createdAt, Items,
+        customerName, customerPhone, fulfillmentDetails, isPaid);
+}
+public sealed record UpdateOrderStatusRequest(OrderStatus Status);
+public sealed record CheckoutRequest(PaymentMethod Method);
+public sealed record DailyReport(DateOnly Date, long Orders, decimal Revenue, decimal Discounts, decimal Cash, decimal Card);
+public enum OrderType { DineIn, Takeaway, Delivery, QuickSale }
+public enum OrderStatus { Pending, Preparing, Ready, Served, Completed, Cancelled }
+public enum DiscountType { Fixed, Percent }
+public enum PaymentMethod { Cash, Card }
+public enum UserRole { Administrator, Cashier, Kitchen, Manager }

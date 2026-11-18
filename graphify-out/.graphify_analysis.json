@@ -1,0 +1,618 @@
+{
+  "communities": {
+    "0": [
+      "frontend_package_dependencies_react",
+      "frontend_src_app",
+      "frontend_src_app_activitylabels",
+      "frontend_src_app_approot",
+      "frontend_src_app_cartline",
+      "frontend_src_app_category",
+      "frontend_src_app_customer",
+      "frontend_src_app_customeraccountportal",
+      "frontend_src_app_customeraccountportal_signout",
+      "frontend_src_app_customeraccountportal_submitauth",
+      "frontend_src_app_customerportal",
+      "frontend_src_app_customerportal_addtocart",
+      "frontend_src_app_customerportal_signoutcustomer",
+      "frontend_src_app_customerportal_submitorder",
+      "frontend_src_app_customerportal_submitreservation",
+      "frontend_src_app_customerreservation",
+      "frontend_src_app_customerrestaurant",
+      "frontend_src_app_customersession",
+      "frontend_src_app_customerspanel",
+      "frontend_src_app_diningtable",
+      "frontend_src_app_editablefigurekind",
+      "frontend_src_app_errortranslations",
+      "frontend_src_app_floorshape",
+      "frontend_src_app_localdatetimeinput",
+      "frontend_src_app_menuitem",
+      "frontend_src_app_menuitemchanges",
+      "frontend_src_app_money",
+      "frontend_src_app_order",
+      "frontend_src_app_orderline",
+      "frontend_src_app_ordertype",
+      "frontend_src_app_ordertypelabels",
+      "frontend_src_app_pendingpayment",
+      "frontend_src_app_publicfloorplan",
+      "frontend_src_app_publicmenu",
+      "frontend_src_app_publicrestaurant",
+      "frontend_src_app_publictable",
+      "frontend_src_app_report",
+      "frontend_src_app_role",
+      "frontend_src_app_rolelabels",
+      "frontend_src_app_status",
+      "frontend_src_app_statuslabels",
+      "frontend_src_app_tableplacement",
+      "frontend_src_app_tocents",
+      "frontend_src_app_user",
+      "frontend_src_main",
+      "frontend_src_style",
+      "ref_react"
+    ],
+    "1": [
+      "backend_restaurant_api_program_accountidentity",
+      "backend_restaurant_api_program_accountidentity_isvalidusername",
+      "backend_restaurant_api_program_accountidentity_normalizeusername",
+      "backend_restaurant_api_program_authtoken",
+      "backend_restaurant_api_program_authtoken_create",
+      "backend_restaurant_api_program_authtoken_createcustomer",
+      "backend_restaurant_api_program_authtoken_createtoken",
+      "backend_restaurant_api_program_customeraccountrules",
+      "backend_restaurant_api_program_customeraccountrules_isvalidemail",
+      "backend_restaurant_api_program_customeraccountrules_isvalidpassword",
+      "backend_restaurant_api_program_customeraccountrules_normalizeemail",
+      "backend_restaurant_api_program_customercontactrules",
+      "backend_restaurant_api_program_customercontactrules_isvalidphone",
+      "backend_restaurant_api_program_customercontactrules_normalizephone",
+      "backend_restaurant_api_program_floorplanplacementrules",
+      "backend_restaurant_api_program_floorplanplacementrules_findavailableposition",
+      "backend_restaurant_api_program_orderpricing",
+      "backend_restaurant_api_program_orderpricing_calculate",
+      "backend_restaurant_api_program_passwordhash",
+      "backend_restaurant_api_program_passwordhash_create",
+      "backend_restaurant_api_program_passwordhash_verify",
+      "backend_restaurant_api_program_pricingresult",
+      "backend_restaurant_api_program_pricingresult_pricingresult",
+      "backend_restaurant_api_tests_corerulestests",
+      "backend_restaurant_api_tests_corerulestests_corerulestests",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_accountidentity_trimsusernameswithoutchangingcase",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_accountidentity_validatesloginnames",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_customeraccountrules_normalizeemailaddresses",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_customeraccountrules_rejectspasswordsoverthemaximumlength",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_customeraccountrules_validateemailaddresses",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_customeraccountrules_validatepasswordlength",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_customercontactrules_normalizephonenumbers",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_customercontactrules_validatephonenumbers",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_floorplanplacementrules_reportswhentheplanisfull",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_floorplanplacementrules_usesfirstopenposition",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_orderpricing_capsfixeddiscountatsubtotal",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_orderpricing_leavestotalunchangedwithoutdiscount",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_orderpricing_roundspercentagediscounttocents",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_passwordhash_rejectsmalformedhashes",
+      "backend_restaurant_api_tests_corerulestests_corerulestests_passwordhash_verifiesonlytheoriginalpassword",
+      "claim",
+      "fact",
+      "ienumerable",
+      "inlinedata",
+      "theory",
+      "xunit"
+    ],
+    "2": [
+      "frontend_src_app_accountpanel",
+      "frontend_src_app_accountpanel_changepassword",
+      "frontend_src_app_api",
+      "frontend_src_app_app",
+      "frontend_src_app_app_addtocart",
+      "frontend_src_app_app_authenticate",
+      "frontend_src_app_app_checkout",
+      "frontend_src_app_app_checkoutcustomerorder",
+      "frontend_src_app_app_handlesessionexpired",
+      "frontend_src_app_app_loadreport",
+      "frontend_src_app_app_recordpayment",
+      "frontend_src_app_app_retrypayment",
+      "frontend_src_app_app_signout",
+      "frontend_src_app_app_updatestatus",
+      "frontend_src_app_boundsoverlap",
+      "frontend_src_app_canfitchairs",
+      "frontend_src_app_chairpositions",
+      "frontend_src_app_floorplanpanel",
+      "frontend_src_app_floorplanpanel_addtable",
+      "frontend_src_app_floorplanpanel_arrangetables",
+      "frontend_src_app_floorplanpanel_cancelpendingfigure",
+      "frontend_src_app_floorplanpanel_choosetool",
+      "frontend_src_app_floorplanpanel_convertselectedfiguretotable",
+      "frontend_src_app_floorplanpanel_deleteselectedobject",
+      "frontend_src_app_floorplanpanel_dragtable",
+      "frontend_src_app_floorplanpanel_drawshape",
+      "frontend_src_app_floorplanpanel_finishdrawing",
+      "frontend_src_app_floorplanpanel_overlapsothertables",
+      "frontend_src_app_floorplanpanel_restoretable",
+      "frontend_src_app_floorplanpanel_savefloorobjects",
+      "frontend_src_app_floorplanpanel_savelayout",
+      "frontend_src_app_floorplanpanel_saveroom",
+      "frontend_src_app_floorplanpanel_saveselectedobject",
+      "frontend_src_app_floorplanpanel_savetableedits",
+      "frontend_src_app_floorplanpanel_startdragging",
+      "frontend_src_app_floorplanpanel_startdrawing",
+      "frontend_src_app_floorplanpanel_startobjectinteraction",
+      "frontend_src_app_floorplanpanel_stopdragging",
+      "frontend_src_app_floorplanpanel_toggletableoccupancy",
+      "frontend_src_app_setuppanel",
+      "frontend_src_app_setuppanel_submit",
+      "frontend_src_app_setuppanel_updatedirectoryvisibility",
+      "frontend_src_app_setuppanel_updatemenuitem",
+      "frontend_src_app_setuppanel_updatereservationstatus",
+      "frontend_src_app_translateerror"
+    ],
+    "3": [
+      "backend_restaurant_api_program_audit_writeasync",
+      "backend_restaurant_api_program_customerreservationrequest",
+      "backend_restaurant_api_program_customerreservationrequest_customerreservationrequest",
+      "backend_restaurant_api_program_customerreservationresponse",
+      "backend_restaurant_api_program_customerreservationresponse_customerreservationresponse",
+      "backend_restaurant_api_program_customerresponse",
+      "backend_restaurant_api_program_customerresponse_customerresponse",
+      "backend_restaurant_api_program_database_initializeasync",
+      "backend_restaurant_api_program_mutableorderresponse",
+      "backend_restaurant_api_program_mutableorderresponse_items",
+      "backend_restaurant_api_program_mutableorderresponse_mutableorderresponse",
+      "backend_restaurant_api_program_mutableorderresponse_toresponse",
+      "backend_restaurant_api_program_orderlineresponse",
+      "backend_restaurant_api_program_orderlineresponse_orderlineresponse",
+      "backend_restaurant_api_program_orderresponse",
+      "backend_restaurant_api_program_orderresponse_orderresponse",
+      "backend_restaurant_api_program_publicorderidempotency",
+      "backend_restaurant_api_program_publicorderidempotency_findasync",
+      "backend_restaurant_api_program_publicorderidempotency_lockasync",
+      "backend_restaurant_api_program_publicorderidempotency_trygetsubmissionid",
+      "backend_restaurant_api_program_tenantdatabase",
+      "backend_restaurant_api_program_tenantdatabase_openasync",
+      "backend_restaurant_api_program_tenantdatabase_openforcustomerasync",
+      "backend_restaurant_api_program_tenantdatabase_openforcustomerauthasync",
+      "backend_restaurant_api_program_tenantdatabase_openforcustomeridentityasync",
+      "backend_restaurant_api_program_tenantdatabase_openforloginasync",
+      "backend_restaurant_api_program_tenantdatabase_openforpublicdirectoryasync",
+      "backend_restaurant_api_program_tenantdatabase_openforrestaurantasync",
+      "backend_restaurant_api_program_tenantdatabase_openwithcontextasync",
+      "datetimeoffset",
+      "guid",
+      "httprequest",
+      "npgsqlconnection",
+      "npgsqldatasource",
+      "npgsqltransaction",
+      "task"
+    ],
+    "4": [
+      "backend_restaurant_api_program_categoryresponse",
+      "backend_restaurant_api_program_categoryresponse_categoryresponse",
+      "backend_restaurant_api_program_createorderlinerequest",
+      "backend_restaurant_api_program_createorderlinerequest_createorderlinerequest",
+      "backend_restaurant_api_program_createorderrequest",
+      "backend_restaurant_api_program_createorderrequest_createorderrequest",
+      "backend_restaurant_api_program_customercreateorderrequest",
+      "backend_restaurant_api_program_customercreateorderrequest_customercreateorderrequest",
+      "backend_restaurant_api_program_discounttype",
+      "backend_restaurant_api_program_discounttype_fixed",
+      "backend_restaurant_api_program_discounttype_percent",
+      "backend_restaurant_api_program_floorplandocument",
+      "backend_restaurant_api_program_floorplandocument_floorplandocument",
+      "backend_restaurant_api_program_floorplanobject",
+      "backend_restaurant_api_program_floorplanobject_floorplanobject",
+      "backend_restaurant_api_program_menuitemresponse",
+      "backend_restaurant_api_program_menuitemresponse_menuitemresponse",
+      "backend_restaurant_api_program_ordertype",
+      "backend_restaurant_api_program_ordertype_delivery",
+      "backend_restaurant_api_program_ordertype_dinein",
+      "backend_restaurant_api_program_ordertype_quicksale",
+      "backend_restaurant_api_program_ordertype_takeaway",
+      "backend_restaurant_api_program_publicfloorplanresponse",
+      "backend_restaurant_api_program_publicfloorplanresponse_publicfloorplanresponse",
+      "backend_restaurant_api_program_publicmenuresponse",
+      "backend_restaurant_api_program_publicmenuresponse_publicmenuresponse",
+      "backend_restaurant_api_program_publicorderrequest",
+      "backend_restaurant_api_program_publicorderrequest_publicorderrequest",
+      "backend_restaurant_api_program_publictableresponse",
+      "backend_restaurant_api_program_publictableresponse_publictableresponse",
+      "list"
+    ],
+    "5": [
+      "frontend_package",
+      "frontend_package_dependencies",
+      "frontend_package_dependencies_microsoft_signalr",
+      "frontend_package_dependencies_react_dom",
+      "frontend_package_dependencies_vite",
+      "frontend_package_dependencies_vitejs_plugin_react",
+      "frontend_package_devdependencies",
+      "frontend_package_devdependencies_types_react",
+      "frontend_package_devdependencies_types_react_dom",
+      "frontend_package_devdependencies_typescript",
+      "frontend_package_devdependencies_vite_plugin_pwa",
+      "frontend_package_name",
+      "frontend_package_private",
+      "frontend_package_scripts",
+      "frontend_package_scripts_build",
+      "frontend_package_scripts_dev",
+      "frontend_package_scripts_preview",
+      "frontend_package_type",
+      "frontend_package_version",
+      "frontend_vite_config",
+      "ref_microsoft_signalr",
+      "ref_react_dom",
+      "ref_types_react",
+      "ref_types_react_dom",
+      "ref_typescript",
+      "ref_vite",
+      "ref_vite_plugin_pwa",
+      "ref_vitejs_plugin_react"
+    ],
+    "6": [
+      "frontend_tsconfig",
+      "frontend_tsconfig_compileroptions",
+      "frontend_tsconfig_compileroptions_allowimportingtsextensions",
+      "frontend_tsconfig_compileroptions_isolatedmodules",
+      "frontend_tsconfig_compileroptions_jsx",
+      "frontend_tsconfig_compileroptions_lib",
+      "frontend_tsconfig_compileroptions_module",
+      "frontend_tsconfig_compileroptions_moduledetection",
+      "frontend_tsconfig_compileroptions_moduleresolution",
+      "frontend_tsconfig_compileroptions_noemit",
+      "frontend_tsconfig_compileroptions_nofallthroughcasesinswitch",
+      "frontend_tsconfig_compileroptions_nounusedlocals",
+      "frontend_tsconfig_compileroptions_nounusedparameters",
+      "frontend_tsconfig_compileroptions_resolvejsonmodule",
+      "frontend_tsconfig_compileroptions_skiplibcheck",
+      "frontend_tsconfig_compileroptions_strict",
+      "frontend_tsconfig_compileroptions_target",
+      "frontend_tsconfig_compileroptions_types",
+      "frontend_tsconfig_compileroptions_usedefineforclassfields",
+      "frontend_tsconfig_compileroptions_verbatimmodulesyntax",
+      "frontend_tsconfig_include"
+    ],
+    "7": [
+      "backend_restaurant_api_program",
+      "backend_restaurant_api_program_audit",
+      "backend_restaurant_api_program_database",
+      "backend_restaurant_api_program_program",
+      "microsoft_aspnetcore_authentication_jwtbearer",
+      "microsoft_aspnetcore_signalr",
+      "microsoft_identitymodel_tokens",
+      "npgsql",
+      "npgsqltypes",
+      "system_identitymodel_tokens_jwt",
+      "system_net_mail",
+      "system_security_claims",
+      "system_security_cryptography",
+      "system_text",
+      "system_text_json",
+      "system_text_json_serialization",
+      "system_threading_ratelimiting"
+    ],
+    "8": [
+      "docker_compose",
+      "docker_compose_db_environment",
+      "docker_compose_db_healthcheck",
+      "docker_compose_db_image",
+      "docker_compose_db_ports",
+      "docker_compose_db_volumes",
+      "docker_compose_environment_postgres_db",
+      "docker_compose_environment_postgres_password",
+      "docker_compose_environment_postgres_user",
+      "docker_compose_healthcheck_interval",
+      "docker_compose_healthcheck_retries",
+      "docker_compose_healthcheck_test",
+      "docker_compose_healthcheck_timeout",
+      "docker_compose_services",
+      "docker_compose_services_db",
+      "docker_compose_volumes",
+      "docker_compose_volumes_restaurant_db"
+    ],
+    "9": [
+      "backend_restaurant_api_program_kitchenhub",
+      "backend_restaurant_api_program_kitchenhub_onconnectedasync",
+      "backend_restaurant_api_program_restaurantupdateshub",
+      "backend_restaurant_api_program_restaurantupdateshub_onconnectedasync",
+      "backend_restaurant_api_program_tenantgroups",
+      "backend_restaurant_api_program_tenantgroups_getid",
+      "backend_restaurant_api_program_tenantgroups_kitchen",
+      "backend_restaurant_api_program_tenantgroups_kitchen_9f8eff",
+      "backend_restaurant_api_program_tenantgroups_workspace",
+      "backend_restaurant_api_program_tenantgroups_workspace_9f8eff",
+      "claimsprincipal",
+      "hub"
+    ],
+    "10": [
+      "package",
+      "package_devdependencies",
+      "package_devdependencies_concurrently",
+      "package_devdependencies_dotenv_cli",
+      "package_name",
+      "package_private",
+      "package_scripts",
+      "package_scripts_build",
+      "package_scripts_dev",
+      "package_scripts_test_api",
+      "ref_concurrently",
+      "ref_dotenv_cli"
+    ],
+    "11": [
+      "backend_restaurant_api_restaurant_api",
+      "backend_restaurant_api_restaurant_api_csproj_framework_net10_0",
+      "backend_restaurant_api_tests_restaurant_api_tests",
+      "nuget_microsoft_aspnetcore_authentication_jwtbearer",
+      "nuget_microsoft_net_test_sdk",
+      "nuget_npgsql",
+      "nuget_xunit",
+      "nuget_xunit_runner_visualstudio",
+      "sdk_microsoft_net_sdk",
+      "sdk_microsoft_net_sdk_web"
+    ],
+    "12": [
+      "backend_restaurant_api_program_orderstatus",
+      "backend_restaurant_api_program_orderstatus_cancelled",
+      "backend_restaurant_api_program_orderstatus_completed",
+      "backend_restaurant_api_program_orderstatus_pending",
+      "backend_restaurant_api_program_orderstatus_preparing",
+      "backend_restaurant_api_program_orderstatus_ready",
+      "backend_restaurant_api_program_orderstatus_served",
+      "backend_restaurant_api_program_updateorderstatusrequest",
+      "backend_restaurant_api_program_updateorderstatusrequest_updateorderstatusrequest"
+    ],
+    "13": [
+      "backend_restaurant_api_program_checkoutrequest",
+      "backend_restaurant_api_program_checkoutrequest_checkoutrequest",
+      "backend_restaurant_api_program_paymentmethod",
+      "backend_restaurant_api_program_paymentmethod_card",
+      "backend_restaurant_api_program_paymentmethod_cash"
+    ],
+    "14": [
+      "backend_restaurant_api_program_userrole",
+      "backend_restaurant_api_program_userrole_administrator",
+      "backend_restaurant_api_program_userrole_cashier",
+      "backend_restaurant_api_program_userrole_kitchen",
+      "backend_restaurant_api_program_userrole_manager"
+    ],
+    "15": [
+      "backend_restaurant_api_program_tablelayoutrequest",
+      "backend_restaurant_api_program_tablelayoutrequest_tablelayoutrequest",
+      "backend_restaurant_api_program_tableplacementrequest",
+      "backend_restaurant_api_program_tableplacementrequest_tableplacementrequest"
+    ],
+    "16": [
+      "backend_restaurant_api_program_dailyreport",
+      "backend_restaurant_api_program_dailyreport_dailyreport",
+      "dateonly"
+    ],
+    "17": [
+      "backend_restaurant_api_program_categoryrequest",
+      "backend_restaurant_api_program_categoryrequest_categoryrequest"
+    ],
+    "18": [
+      "backend_restaurant_api_program_changepasswordrequest",
+      "backend_restaurant_api_program_changepasswordrequest_changepasswordrequest"
+    ],
+    "19": [
+      "backend_restaurant_api_program_createuserrequest",
+      "backend_restaurant_api_program_createuserrequest_createuserrequest"
+    ],
+    "20": [
+      "backend_restaurant_api_program_customerloginrequest",
+      "backend_restaurant_api_program_customerloginrequest_customerloginrequest"
+    ],
+    "21": [
+      "backend_restaurant_api_program_customerloginresponse",
+      "backend_restaurant_api_program_customerloginresponse_customerloginresponse"
+    ],
+    "22": [
+      "backend_restaurant_api_program_customerregisterrequest",
+      "backend_restaurant_api_program_customerregisterrequest_customerregisterrequest"
+    ],
+    "23": [
+      "backend_restaurant_api_program_customerreservationstatusrequest",
+      "backend_restaurant_api_program_customerreservationstatusrequest_customerreservationstatusrequest"
+    ],
+    "24": [
+      "backend_restaurant_api_program_customerrestaurantresponse",
+      "backend_restaurant_api_program_customerrestaurantresponse_customerrestaurantresponse"
+    ],
+    "25": [
+      "backend_restaurant_api_program_directoryvisibilityrequest",
+      "backend_restaurant_api_program_directoryvisibilityrequest_directoryvisibilityrequest"
+    ],
+    "26": [
+      "backend_restaurant_api_program_directoryvisibilityresponse",
+      "backend_restaurant_api_program_directoryvisibilityresponse_directoryvisibilityresponse"
+    ],
+    "27": [
+      "backend_restaurant_api_program_loginrequest",
+      "backend_restaurant_api_program_loginrequest_loginrequest"
+    ],
+    "28": [
+      "backend_restaurant_api_program_loginresponse",
+      "backend_restaurant_api_program_loginresponse_loginresponse"
+    ],
+    "29": [
+      "backend_restaurant_api_program_markfloorshapeastablerequest",
+      "backend_restaurant_api_program_markfloorshapeastablerequest_markfloorshapeastablerequest"
+    ],
+    "30": [
+      "backend_restaurant_api_program_menuitemrequest",
+      "backend_restaurant_api_program_menuitemrequest_menuitemrequest"
+    ],
+    "31": [
+      "backend_restaurant_api_program_publicrestaurantresponse",
+      "backend_restaurant_api_program_publicrestaurantresponse_publicrestaurantresponse"
+    ],
+    "32": [
+      "backend_restaurant_api_program_registerrequest",
+      "backend_restaurant_api_program_registerrequest_registerrequest"
+    ],
+    "33": [
+      "backend_restaurant_api_program_restoretablerequest",
+      "backend_restaurant_api_program_restoretablerequest_restoretablerequest"
+    ],
+    "34": [
+      "backend_restaurant_api_program_tableoccupancyrequest",
+      "backend_restaurant_api_program_tableoccupancyrequest_tableoccupancyrequest"
+    ],
+    "35": [
+      "backend_restaurant_api_program_tablerequest",
+      "backend_restaurant_api_program_tablerequest_tablerequest"
+    ],
+    "36": [
+      "backend_restaurant_api_program_tableresponse",
+      "backend_restaurant_api_program_tableresponse_tableresponse"
+    ]
+  },
+  "cohesion": {
+    "0": 0.05272895467160037,
+    "1": 0.07342995169082125,
+    "2": 0.10101010101010101,
+    "3": 0.14285714285714285,
+    "4": 0.07741935483870968,
+    "5": 0.09788359788359788,
+    "6": 0.09523809523809523,
+    "7": 0.11764705882352941,
+    "8": 0.11764705882352941,
+    "9": 0.24242424242424243,
+    "10": 0.19696969696969696,
+    "11": 0.2222222222222222,
+    "12": 0.2222222222222222,
+    "13": 0.4,
+    "14": 0.4,
+    "15": 0.5,
+    "16": 0.6666666666666666,
+    "17": 1.0,
+    "18": 1.0,
+    "19": 1.0,
+    "20": 1.0,
+    "21": 1.0,
+    "22": 1.0,
+    "23": 1.0,
+    "24": 1.0,
+    "25": 1.0,
+    "26": 1.0,
+    "27": 1.0,
+    "28": 1.0,
+    "29": 1.0,
+    "30": 1.0,
+    "31": 1.0,
+    "32": 1.0,
+    "33": 1.0,
+    "34": 1.0,
+    "35": 1.0,
+    "36": 1.0
+  },
+  "gods": [
+    {
+      "id": "frontend_src_app_floorplanpanel",
+      "label": "FloorPlanPanel()",
+      "degree": 26
+    },
+    {
+      "id": "frontend_src_app_translateerror",
+      "label": "translateError()",
+      "degree": 25
+    },
+    {
+      "id": "frontend_src_app_api",
+      "label": "api()",
+      "degree": 19
+    },
+    {
+      "id": "frontend_src_app_app",
+      "label": "App()",
+      "degree": 19
+    },
+    {
+      "id": "frontend_tsconfig_compileroptions",
+      "label": "compilerOptions",
+      "degree": 19
+    },
+    {
+      "id": "backend_restaurant_api_tests_corerulestests_corerulestests",
+      "label": "CoreRulesTests",
+      "degree": 16
+    },
+    {
+      "id": "backend_restaurant_api_program_mutableorderresponse",
+      "label": "MutableOrderResponse",
+      "degree": 11
+    },
+    {
+      "id": "backend_restaurant_api_program_ordertype",
+      "label": "OrderType",
+      "degree": 11
+    },
+    {
+      "id": "backend_restaurant_api_program_orderstatus",
+      "label": "OrderStatus",
+      "degree": 11
+    },
+    {
+      "id": "frontend_src_app_floorplanpanel_savefloorobjects",
+      "label": "saveFloorObjects()",
+      "degree": 11
+    }
+  ],
+  "surprises": [
+    {
+      "source": "CategoryResponse",
+      "target": "Guid",
+      "source_files": [
+        "backend/Restaurant.Api/Program.cs",
+        ""
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "references",
+      "note": "Bridges community 3 \u2192 community 4"
+    },
+    {
+      "source": "CustomerLoginResponse",
+      "target": "Guid",
+      "source_files": [
+        "backend/Restaurant.Api/Program.cs",
+        ""
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "references",
+      "note": "Bridges community 3 \u2192 community 21"
+    },
+    {
+      "source": "CustomerRestaurantResponse",
+      "target": "Guid",
+      "source_files": [
+        "backend/Restaurant.Api/Program.cs",
+        ""
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "references",
+      "note": "Bridges community 3 \u2192 community 24"
+    },
+    {
+      "source": "LoginResponse",
+      "target": "Guid",
+      "source_files": [
+        "backend/Restaurant.Api/Program.cs",
+        ""
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "references",
+      "note": "Bridges community 3 \u2192 community 28"
+    },
+    {
+      "source": "MarkFloorShapeAsTableRequest",
+      "target": "Guid",
+      "source_files": [
+        "backend/Restaurant.Api/Program.cs",
+        ""
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "references",
+      "note": "Bridges community 3 \u2192 community 29"
+    }
+  ],
+  "tokens": {
+    "input": 0,
+    "output": 0
+  }
+}

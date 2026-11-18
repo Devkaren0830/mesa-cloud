@@ -1,0 +1,13 @@
+{
+  "name": "mesa-cloud-pos",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently --kill-others --names API,WEB \"dotenv -e .env -- node scripts/dev-api.mjs\" \"npm --prefix frontend run dev -- --host localhost\"",
+    "build": "npm --prefix frontend run build",
+    "test:api": "dotnet test backend/Restaurant.Api.Tests/Restaurant.Api.Tests.csproj"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "dotenv-cli": "^10.0.0"
+  }
+}

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+bin/
+obj/
+.env
+.env.*
+!.env.example
+*.user
+*.suo
+.vs/
+.idea/
+
+# Generados
+*.tsbuildinfo
+graphify-out/cache/
