@@ -6,10 +6,12 @@ const toCents = (amount: number) => Math.round((amount + Number.EPSILON) * 100)
 const money = (amount: number) => new Intl.NumberFormat('es', { style: 'currency', currency: import.meta.env.VITE_CURRENCY || 'USD' }).format(toCents(amount) / 100)
 const localDateTimeInput = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 
-type Role = 'Administrator' | 'Cashier' | 'Kitchen' | 'Manager'
+type Role = 'Administrator' | 'Cashier' | 'Kitchen' | 'Manager' | 'Staff'
 type OrderType = 'DineIn' | 'Takeaway' | 'Delivery' | 'QuickSale'
 type Status = 'Pending' | 'Preparing' | 'Ready' | 'Served' | 'Completed' | 'Cancelled'
-type User = { token: string; username: string; role: Role; restaurantName: string; restaurantId: string }
+type User = { token: string; username: string; role: Role; restaurantName: string; restaurantId: string; roleName?: string; permissions?: string[] }
+type RoleRecord = { id: string; name: string; systemKey: 'Administrator' | 'Manager' | 'Cashier' | 'Kitchen' | null; permissions: string[]; members: number }
+type StaffMember = { id: string; username: string; role: string; roleId: string | null; roleName: string; createdAt: string }
 type MenuItem = { id: string; name: string; description: string; price: number; imageUrl: string | null; isAvailable: boolean }
 type Category = { id: string; name: string; sortOrder: number; items: MenuItem[] }
 type DiningTable = { id: string; name: string; seats: number; isActive: boolean; isOccupied: boolean; isVisibleInFloorPlan: boolean; x: number | null; y: number | null; shape: 'round' | 'square'; roomId: string | null; isManuallyOccupied: boolean; hasActiveOrder: boolean; isReserved: boolean }
@@ -33,7 +35,48 @@ type Report = { date: string; orders: number; revenue: number; discounts: number
 type CartLine = { item: MenuItem; quantity: number; notes: string }
 type PendingPayment = { id: string; number: number; method: 'Cash' | 'Card'; restaurantId: string }
 
+const PERMISSION_GROUPS: { title: string; items: { key: string; label: string; hint?: string }[] }[] = [
+  { title: 'Ventas', items: [
+    { key: 'pos', label: 'Tomar pedidos y cobrar', hint: 'Crear pedidos en el punto de venta y registrar el pago.' }
+  ] },
+  { title: 'Mesas y reservas', items: [
+    { key: 'tables.occupy', label: 'Marcar mesas como ocupadas o disponibles' },
+    { key: 'reservations.table', label: 'Reservar mesas y ver su historial', hint: 'Desde el detalle de cada mesa; incluye cancelar reservas.' },
+    { key: 'reservations.manage', label: 'Gestionar las reservas de los clientes', hint: 'Sección Reservas: confirmar, rechazar y cancelar. Incluye reservar mesas.' },
+    { key: 'floorplan.edit', label: 'Editar el plano de mesas' }
+  ] },
+  { title: 'Cocina', items: [
+    { key: 'kitchen.view', label: 'Ver la pantalla de cocina' },
+    { key: 'kitchen.update', label: 'Cambiar el estado de los pedidos', hint: 'Incluye ver la pantalla de cocina.' }
+  ] },
+  { title: 'Gestión', items: [
+    { key: 'reports.view', label: 'Ver los informes diarios' },
+    { key: 'customers.view', label: 'Ver los clientes y su historial' },
+    { key: 'menu.edit', label: 'Editar el menú' }
+  ] }
+]
+const ALL_PERMISSIONS = PERMISSION_GROUPS.flatMap(group => group.items.map(item => item.key))
+const DEFAULT_PERMISSIONS: Record<string, string[]> = {
+  Administrator: ALL_PERMISSIONS,
+  Manager: ['reservations.table', 'reservations.manage', 'kitchen.view', 'reports.view', 'customers.view'],
+  Cashier: ['pos', 'tables.occupy', 'reservations.table'],
+  Kitchen: ['kitchen.view', 'kitchen.update'],
+  Staff: []
+}
+// Cada permiso que exige otro lo arrastra (el servidor aplica las mismas reglas).
+const PERMISSION_REQUIRES: Record<string, string> = { 'kitchen.update': 'kitchen.view', 'reservations.manage': 'reservations.table' }
+function userCan(user: User | null, permission: string) {
+  if (!user) return false
+  return (user.permissions ?? DEFAULT_PERMISSIONS[user.role] ?? []).includes(permission)
+}
+function homePageFor(user: User): 'pos' | 'tables' | 'kitchen' | 'reports' {
+  if (userCan(user, 'pos')) return 'pos'
+  if (userCan(user, 'kitchen.view')) return 'kitchen'
+  if (userCan(user, 'reports.view')) return 'reports'
+  return 'tables'
+}
 const roleLabels: Record<Role, string> = {
+  Staff: 'Personalizado',
   Administrator: 'Administrador',
   Cashier: 'Cajero/a',
   Kitchen: 'Cocina',
@@ -68,10 +111,22 @@ const activityLabels: Record<string, string> = {
   'order status ready': 'Pedido marcado como listo',
   'order status served': 'Pedido entregado',
   'order status completed': 'Pedido completado',
-  'order checked out': 'Pedido cobrado'
+  'order checked out': 'Pedido cobrado',
+  'role created': 'Rol creado',
+  'role updated': 'Permisos de un rol actualizados',
+  'role deleted': 'Rol eliminado',
+  'user role changed': 'Rol de un usuario cambiado'
 }
 const errorTranslations: Record<string, string> = {
   'Invalid username or password.': 'El usuario o la contraseña no son correctos.',
+  'Enter a role name of 1–60 characters (not a built-in role name) and valid permissions.': 'Escribe un nombre de rol de 1 a 60 caracteres (que no sea el de un rol integrado) y permisos válidos.',
+  'Enter valid permissions.': 'Elige permisos válidos.',
+  'The Administrator role cannot be edited.': 'El rol de Administrador no se puede editar.',
+  'Built-in roles cannot be deleted.': 'Los roles integrados no se pueden eliminar.',
+  'This role still has members. Reassign them before deleting it.': 'Este rol todavía tiene integrantes. Cámbiales el rol antes de eliminarlo.',
+  'A role with that name already exists.': 'Ya existe un rol con ese nombre.',
+  'The selected role does not exist.': 'El rol elegido no existe.',
+  'You cannot change your own role.': 'No puedes cambiar tu propio rol.',
   'That username is already registered. Choose another one.': 'Ese nombre de usuario ya está registrado. Elige otro.',
   'A user with that username already exists.': 'Ya existe un usuario con ese nombre.',
   'Username and password are required.': 'Se requieren el nombre de usuario y la contraseña.',
@@ -104,6 +159,9 @@ const errorTranslations: Record<string, string> = {
   'Request failed': 'La solicitud no se pudo completar.',
   'Failed to fetch': 'No se pudo conectar con el servidor. Comprueba que el backend esté iniciado.',
   'NetworkError when attempting to fetch resource.': 'No se pudo conectar con el servidor. Comprueba que el backend esté iniciado.'
+}
+function roleDisplayName(user: User) {
+  return user.role === 'Staff' ? user.roleName || roleLabels.Staff : roleLabels[user.role]
 }
 function translateError(message: string) {
   const translated = errorTranslations[message]
@@ -222,7 +280,7 @@ function App() {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
   const [loginError, setLoginError] = useState('')
   const [page, setPage] = useState<'pos' | 'tables' | 'menu' | 'kitchen' | 'reports' | 'setup' | 'customers' | 'account'>(() =>
-    user?.role === 'Kitchen' ? 'kitchen' : user?.role === 'Manager' ? 'reports' : 'pos'
+    user ? homePageFor(user) : 'pos'
   )
   const [categories, setCategories] = useState<Category[]>([])
   const [tables, setTables] = useState<DiningTable[]>([])
@@ -255,11 +313,35 @@ function App() {
     return () => window.removeEventListener('mesa-session-expired', handleSessionExpired)
   }, [])
 
-  const canPos = user?.role === 'Administrator' || user?.role === 'Cashier'
-  const canKitchen = user?.role !== 'Cashier'
-  const canUpdateKitchen = user?.role === 'Administrator' || user?.role === 'Kitchen'
-  const canManage = user?.role === 'Administrator' || user?.role === 'Manager'
+  const canPos = userCan(user, 'pos')
+  const canKitchen = userCan(user, 'kitchen.view')
+  const canUpdateKitchen = userCan(user, 'kitchen.update')
+  const canReports = userCan(user, 'reports.view')
+  const canCustomers = userCan(user, 'customers.view')
+  const canMenu = userCan(user, 'menu.edit')
   const isAdmin = user?.role === 'Administrator'
+
+  // Los permisos del rol pueden cambiar mientras la sesión sigue abierta: se consultan al entrar y cada 30 s.
+  useEffect(() => {
+    if (!user) return
+    let cancelled = false
+    const refreshAccess = () => api<{ role: Role; roleName: string; permissions: string[] }>('/auth/me', user.token).then(me => {
+      if (cancelled) return
+      if (me.role === user.role && me.roleName === user.roleName && JSON.stringify(me.permissions) === JSON.stringify(user.permissions)) return
+      const next = { ...user, ...me }
+      setUser(next)
+      sessionStorage.setItem('mesa-session', JSON.stringify(next))
+    }).catch(() => undefined)
+    void refreshAccess()
+    const timer = window.setInterval(refreshAccess, 30_000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [user])
+
+  useEffect(() => {
+    if (!user) return
+    const allowed = { pos: canPos, tables: true, menu: canMenu, kitchen: canKitchen, reports: canReports, customers: canCustomers, setup: isAdmin, account: true }
+    if (!allowed[page]) setPage(homePageFor(user))
+  }, [user, page, canPos, canMenu, canKitchen, canReports, canCustomers, isAdmin])
   const activePendingPayment = pendingPayment?.restaurantId === user?.restaurantId ? pendingPayment : null
 
   const loadMenuAndTables = useCallback(async (token: string) => {
@@ -288,11 +370,11 @@ function App() {
   }, [user, canKitchen, canPos, loadMenuAndTables, loadOrders])
 
   useEffect(() => {
-    if (!user || !canManage || page !== 'reports') return
+    if (!user || !canReports || page !== 'reports') return
     void api<Report>('/reports/daily', user.token)
       .then(setReport)
       .catch(reason => setError(reason instanceof Error ? translateError(reason.message) : 'No se pudo cargar el informe.'))
-  }, [user, canManage, page])
+  }, [user, canReports, page])
 
   useEffect(() => {
     if (!user || !canKitchen) return
@@ -395,7 +477,7 @@ function App() {
       const session = await authResponse.json() as User
       setUser(session)
       sessionStorage.setItem('mesa-session', JSON.stringify(session))
-      setPage(session.role === 'Kitchen' ? 'kitchen' : session.role === 'Manager' ? 'reports' : 'pos')
+      setPage(homePageFor(session))
       setLoginPassword('')
       setRestaurantName('')
     } catch (reason) {
@@ -565,14 +647,14 @@ function App() {
       <nav>
         {canPos && <button className={page === 'pos' ? 'nav-link active' : 'nav-link'} onClick={() => setPage('pos')}><span><NavIcon name="pos" /></span> Punto de venta</button>}
         <button className={page === 'tables' ? 'nav-link active' : 'nav-link'} onClick={() => setPage('tables')}><span><NavIcon name="tables" /></span> Mesas</button>
-        {isAdmin && <button className={page === 'menu' ? 'nav-link active' : 'nav-link'} onClick={() => setPage('menu')}><span><NavIcon name="menu" /></span> Menú</button>}
+        {canMenu && <button className={page === 'menu' ? 'nav-link active' : 'nav-link'} onClick={() => setPage('menu')}><span><NavIcon name="menu" /></span> Menú</button>}
         {canKitchen && <button className={page === 'kitchen' ? 'nav-link active' : 'nav-link'} onClick={() => setPage('kitchen')}><span><NavIcon name="kitchen" /></span> Pantalla de cocina <i>{orders.length}</i></button>}
-        {canManage && <button className={page === 'reports' ? 'nav-link active' : 'nav-link'} onClick={() => { setPage('reports'); void loadReport() }}><span><NavIcon name="reports" /></span> Informes diarios</button>}
-        {canManage && <button className={page === 'customers' ? 'nav-link active' : 'nav-link'} onClick={() => setPage('customers')}><span><NavIcon name="customers" /></span> Clientes</button>}
+        {canReports && <button className={page === 'reports' ? 'nav-link active' : 'nav-link'} onClick={() => { setPage('reports'); void loadReport() }}><span><NavIcon name="reports" /></span> Informes diarios</button>}
+        {canCustomers && <button className={page === 'customers' ? 'nav-link active' : 'nav-link'} onClick={() => setPage('customers')}><span><NavIcon name="customers" /></span> Clientes</button>}
         {isAdmin && <button className={page === 'setup' ? 'nav-link active' : 'nav-link'} onClick={() => setPage('setup')}><span><NavIcon name="setup" /></span> Configuración</button>}
         <button className={page === 'account' ? 'nav-link active' : 'nav-link'} onClick={() => setPage('account')}><span><NavIcon name="account" /></span> Cuenta</button>
       </nav>
-      <div className="sidebar-bottom"><div className="avatar">{user.username.slice(0, 1).toUpperCase()}</div><div className="user-meta"><strong>{user.username}</strong><span>{roleLabels[user.role]}</span></div><button className="icon-button" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={signOut}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9" /></svg></button></div>
+      <div className="sidebar-bottom"><div className="avatar">{user.username.slice(0, 1).toUpperCase()}</div><div className="user-meta"><strong>{user.username}</strong><span>{roleDisplayName(user)}</span></div><button className="icon-button" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={signOut}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9" /></svg></button></div>
     </aside>
 
     <main className="main-content">
@@ -654,7 +736,7 @@ function App() {
         </div>
       </section>}
 
-      {page === 'reports' && canManage && <section className="content-section">
+      {page === 'reports' && canReports && <section className="content-section">
         <div className="section-heading"><div><p className="eyebrow">RESUMEN DE VENTAS</p><h2>Rendimiento de hoy</h2></div><button className="button secondary" onClick={() => void loadReport()}>Actualizar informe</button></div>
         {report ? <div className="report-grid">
           <article className="metric-card dark"><span>Ventas netas</span><strong>{money(report.revenue)}</strong><small>{report.orders} pedidos completados</small></article>
@@ -664,10 +746,10 @@ function App() {
         </div> : <div className="empty-state">Cargando el informe de hoy…</div>}
       </section>}
 
-      {page === 'tables' && <TablesPage user={user} tables={tables} reservationsTick={reservationsTick} canEdit={isAdmin} canManage={canManage} canReserve={user.role !== 'Kitchen'} canOccupy={canPos} onRefresh={() => void loadMenuAndTables(user.token)} onError={setError} />}
-      {page === 'menu' && isAdmin && <MenuPanel user={user} categories={categories} onRefresh={() => void loadMenuAndTables(user.token)} onError={setError} />}
+      {page === 'tables' && <TablesPage user={user} tables={tables} reservationsTick={reservationsTick} canEdit={userCan(user, 'floorplan.edit')} canManage={userCan(user, 'reservations.manage')} canReserve={userCan(user, 'reservations.table')} canOccupy={userCan(user, 'tables.occupy')} onRefresh={() => void loadMenuAndTables(user.token)} onError={setError} />}
+      {page === 'menu' && canMenu && <MenuPanel user={user} categories={categories} onRefresh={() => void loadMenuAndTables(user.token)} onError={setError} />}
       {page === 'setup' && isAdmin && <SetupPanel user={user} onError={setError} />}
-      {page === 'customers' && canManage && <CustomersPanel user={user} onError={setError} />}
+      {page === 'customers' && canCustomers && <CustomersPanel user={user} onError={setError} />}
       {page === 'account' && <AccountPanel user={user} onError={setError} onChanged={signOut} />}
     </main>
   </div>
@@ -699,7 +781,7 @@ function AccountPanel({ user, onError, onChanged }: { user: User; onError: (mess
     }
   }
   return <section className="content-section">
-    <div className="section-heading"><div><p className="eyebrow">SEGURIDAD DE LA CUENTA</p><h2>{user.username} <span className="role-chip">{roleLabels[user.role]}</span></h2></div></div>
+    <div className="section-heading"><div><p className="eyebrow">SEGURIDAD DE LA CUENTA</p><h2>{user.username} <span className="role-chip">{roleDisplayName(user)}</span></h2></div></div>
     {notice && <div className="alert success">{notice}</div>}
     <form className="setup-card password-card" onSubmit={changePassword}>
       <h3>Cambiar contraseña</h3><p className="muted">Usa al menos 12 caracteres. Se cerrará tu sesión después del cambio.</p>
@@ -2153,26 +2235,48 @@ function SetupPanel({ user, onError }: {
   user: User
   onError: (message: string) => void
 }) {
-  const [tab, setTab] = useState<'restaurant' | 'team'>('restaurant')
+  const [tab, setTab] = useState<'restaurant' | 'team' | 'roles'>('restaurant')
   const [success, setSuccess] = useState('')
   const [busy, setBusy] = useState(false)
   const [directoryListed, setDirectoryListed] = useState(false)
   const [directoryBusy, setDirectoryBusy] = useState(false)
-  const [staff, setStaff] = useState<{ id: string; username: string; role: string; createdAt: string }[]>([])
+  const [staff, setStaff] = useState<StaffMember[]>([])
+  const [roles, setRoles] = useState<RoleRecord[]>([])
   const [activity, setActivity] = useState<{ id: string; username: string; action: string; entity: string; createdAt: string }[]>([])
   const [staffName, setStaffName] = useState('')
   const [staffPassword, setStaffPassword] = useState('')
-  const [staffRole, setStaffRole] = useState<'Cashier' | 'Kitchen' | 'Manager'>('Cashier')
+  const [staffRoleId, setStaffRoleId] = useState('')
   const publicMenuUrl = new URL(window.location.pathname, window.location.origin)
   publicMenuUrl.searchParams.set('menu', user.restaurantId)
+  const loadRoles = useCallback(async () => {
+    const list = await api<RoleRecord[]>('/roles', user.token)
+    setRoles(list)
+    setStaffRoleId(current => current && list.some(role => role.id === current && role.systemKey !== 'Administrator')
+      ? current
+      : list.find(role => role.systemKey === 'Cashier')?.id || list.find(role => role.systemKey !== 'Administrator')?.id || '')
+  }, [user.token])
   useEffect(() => {
     void Promise.all([
       api<typeof staff>('/users', user.token),
       api<typeof activity>('/activity?limit=20', user.token),
-      api<{ isListed: boolean }>('/restaurant/directory', user.token)
+      api<{ isListed: boolean }>('/restaurant/directory', user.token),
+      loadRoles()
     ]).then(([users, events, directory]) => { setStaff(users); setActivity(events); setDirectoryListed(directory.isListed) })
       .catch(reason => onError(reason instanceof Error ? translateError(reason.message) : 'No se pudieron cargar los usuarios ni el registro de actividad.'))
-  }, [user.token, onError])
+  }, [user.token, onError, loadRoles])
+  async function changeMemberRole(member: StaffMember, roleId: string) {
+    onError('')
+    setSuccess('')
+    try {
+      await api(`/users/${member.id}/role`, user.token, { method: 'PUT', body: JSON.stringify({ roleId }) })
+      const [users, events] = await Promise.all([api<StaffMember[]>('/users', user.token), api<typeof activity>('/activity?limit=20', user.token), loadRoles()])
+      setStaff(users)
+      setActivity(events)
+      setSuccess(`Se cambió el rol de ${member.username}.`)
+    } catch (reason) {
+      onError(reason instanceof Error ? translateError(reason.message) : 'No se pudo cambiar el rol.')
+    }
+  }
   async function updateDirectoryVisibility(isListed: boolean) {
     setDirectoryBusy(true)
     onError('')
@@ -2197,7 +2301,7 @@ function SetupPanel({ user, onError }: {
     try {
       await api(path, user.token, { method: 'POST', body: JSON.stringify(body) })
       setActivity(await api<typeof activity>('/activity?limit=20', user.token))
-      if (path === '/users') setStaff(await api<typeof staff>('/users', user.token))
+      if (path === '/users') { setStaff(await api<typeof staff>('/users', user.token)); await loadRoles() }
       reset()
       setSuccess('Se guardó correctamente.')
     } catch (reason) {
@@ -2210,6 +2314,7 @@ function SetupPanel({ user, onError }: {
     <div className="tables-mode-switch" role="tablist" aria-label="Secciones de configuración">
       <button type="button" role="tab" aria-selected={tab === 'restaurant'} className={tab === 'restaurant' ? 'active' : ''} onClick={() => setTab('restaurant')}>Restaurante</button>
       <button type="button" role="tab" aria-selected={tab === 'team'} className={tab === 'team' ? 'active' : ''} onClick={() => setTab('team')}>Equipo</button>
+      <button type="button" role="tab" aria-selected={tab === 'roles'} className={tab === 'roles' ? 'active' : ''} onClick={() => setTab('roles')}>Roles y permisos</button>
     </div>
     {success && <div className="alert success">{success}</div>}
     {tab === 'restaurant' && <>
@@ -2223,15 +2328,25 @@ function SetupPanel({ user, onError }: {
       <label><input type="checkbox" checked={directoryListed} disabled={directoryBusy} onChange={event => void updateDirectoryVisibility(event.target.checked)} /> Mostrar mi restaurante en el directorio público</label>
     </div>
     </>}
+    {tab === 'roles' && <RolesPanel user={user} roles={roles} reload={loadRoles} onError={onError} onSaved={setSuccess} onMembersChanged={async () => setStaff(await api<StaffMember[]>('/users', user.token))} />}
     {tab === 'team' && <>
     <div className="setup-grid menu-grid-two">
-      <form className="setup-card" onSubmit={event => void submit(event, '/users', { username: staffName, password: staffPassword, role: staffRole }, () => { setStaffName(''); setStaffPassword('') })}>
+      <form className="setup-card" onSubmit={event => void submit(event, '/users', { username: staffName, password: staffPassword, roleId: staffRoleId }, () => { setStaffName(''); setStaffPassword('') })}>
         <h3>Cuentas del personal</h3><p className="muted">Crea un acceso único para cada integrante del equipo.</p>
         <label>Nombre de usuario<input value={staffName} onChange={event => setStaffName(event.target.value)} required maxLength={80} /></label>
         <label>Contraseña temporal<input type="password" value={staffPassword} onChange={event => setStaffPassword(event.target.value)} required minLength={12} maxLength={256} /></label>
-        <label>Rol<select value={staffRole} onChange={event => setStaffRole(event.target.value as typeof staffRole)}><option value="Cashier">Cajero/a</option><option value="Kitchen">Cocina</option><option value="Manager">Gerente</option></select></label>
+        <label>Rol<select value={staffRoleId} onChange={event => setStaffRoleId(event.target.value)} required>{roles.filter(role => role.systemKey !== 'Administrator').map(role => <option key={role.id} value={role.id}>{role.systemKey ? roleLabels[role.systemKey] : role.name}</option>)}</select></label>
         <button className="button primary" disabled={busy}>Crear cuenta</button>
-        <div className="setup-list">{staff.map(member => <span key={member.id}>{member.username}<small>{roleLabels[member.role as Role] || member.role}</small></span>)}</div>
+        <div className="setup-list member-list">{staff.map(member => {
+          const currentRoleId = member.roleId ?? roles.find(role => role.systemKey === member.role)?.id ?? ''
+          return <span key={member.id}>{member.username}
+            {member.username === user.username
+              ? <small>{member.role === 'Staff' ? member.roleName : roleLabels[member.role as Role] || member.role} (tú)</small>
+              : <select aria-label={`Rol de ${member.username}`} value={currentRoleId} onChange={event => void changeMemberRole(member, event.target.value)}>
+                  {roles.map(role => <option key={role.id} value={role.id}>{role.systemKey ? roleLabels[role.systemKey] : role.name}</option>)}
+                </select>}
+          </span>
+        })}</div>
       </form>
     </div>
     <div className="setup-card activity-card">
@@ -2246,6 +2361,109 @@ function SetupPanel({ user, onError }: {
   </section>
 }
 
+
+function RolesPanel({ user, roles, reload, onError, onSaved, onMembersChanged }: {
+  user: User
+  roles: RoleRecord[]
+  reload: () => Promise<void>
+  onError: (message: string) => void
+  onSaved: (message: string) => void
+  onMembersChanged: () => Promise<void>
+}) {
+  const [selectedId, setSelectedId] = useState<string>('')
+  const [name, setName] = useState('')
+  const [permissions, setPermissions] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const creating = selectedId === 'new'
+  const selected = roles.find(role => role.id === selectedId) || null
+  const locked = selected?.systemKey === 'Administrator'
+  const selectedPermissions = selected?.permissions.join(',')
+
+  useEffect(() => {
+    if (!selectedId && roles.length > 0) setSelectedId(roles.find(role => role.systemKey !== 'Administrator')?.id || roles[0].id)
+  }, [roles, selectedId])
+  useEffect(() => {
+    if (creating) { setName(''); setPermissions([]) }
+    else if (selected) { setName(selected.name); setPermissions(selected.permissions) }
+  }, [selectedId, selectedPermissions, selected?.name, creating]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  function toggle(key: string, enabled: boolean) {
+    setPermissions(current => {
+      const next = new Set(current)
+      if (enabled) {
+        next.add(key)
+        const required = PERMISSION_REQUIRES[key]
+        if (required) next.add(required)
+      } else {
+        next.delete(key)
+        for (const [dependent, required] of Object.entries(PERMISSION_REQUIRES)) if (required === key) next.delete(dependent)
+      }
+      return ALL_PERMISSIONS.filter(permission => next.has(permission))
+    })
+  }
+  const dirty = creating || !selected
+    ? false
+    : permissions.join(',') !== selected.permissions.join(',') || (!selected.systemKey && name.trim() !== selected.name)
+
+  async function run(action: () => Promise<void>, okMessage: string) {
+    setBusy(true)
+    onError('')
+    try {
+      await action()
+      onSaved(okMessage)
+    } catch (reason) {
+      onError(reason instanceof Error ? translateError(reason.message) : 'No se pudieron guardar los cambios.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const save = () => run(async () => {
+    if (creating) {
+      const created = await api<{ id: string }>('/roles', user.token, { method: 'POST', body: JSON.stringify({ name, permissions }) })
+      await reload()
+      setSelectedId(created.id)
+    } else if (selected) {
+      await api(`/roles/${selected.id}`, user.token, { method: 'PUT', body: JSON.stringify({ name, permissions }) })
+      await reload()
+    }
+  }, creating ? 'Rol creado.' : 'Permisos guardados. Se aplican de inmediato.')
+  const remove = () => selected && run(async () => {
+    await api(`/roles/${selected.id}`, user.token, { method: 'DELETE' })
+    setSelectedId('')
+    await reload()
+    await onMembersChanged()
+  }, 'Rol eliminado.')
+
+  const title = creating ? 'Nuevo rol' : selected ? (selected.systemKey ? roleLabels[selected.systemKey] : selected.name) : 'Roles'
+  return <div className="roles-layout">
+    <div className="setup-card roles-list">
+      <h3>Roles</h3>
+      <p className="muted">Cada integrante del equipo tiene un rol. Elige uno para ver y cambiar lo que puede hacer.</p>
+      {roles.map(role => <button type="button" key={role.id} className={`role-item${role.id === selectedId ? ' active' : ''}`} onClick={() => setSelectedId(role.id)}>
+        <strong>{role.systemKey ? roleLabels[role.systemKey] : role.name}</strong>
+        <small>{role.systemKey ? 'Integrado' : 'Propio'} · {role.members} {role.members === 1 ? 'persona' : 'personas'}</small>
+      </button>)}
+      <button type="button" className={`role-item new${creating ? ' active' : ''}`} onClick={() => setSelectedId('new')}><strong>+ Crear un rol</strong><small>Por ejemplo Mesero, Host o Barista</small></button>
+    </div>
+    <form className="setup-card role-editor" onSubmit={event => { event.preventDefault(); void save() }}>
+      <div className="role-editor-head"><h3>{title}</h3>{selected && !creating && <span className="role-chip">{selected.members} {selected.members === 1 ? 'persona' : 'personas'}</span>}</div>
+      {locked && <p className="muted">El Administrador siempre puede hacerlo todo; así nadie se queda sin acceso a la configuración.</p>}
+      {(creating || (selected && !selected.systemKey)) && <label>Nombre del rol<input value={name} onChange={event => setName(event.target.value)} required maxLength={60} placeholder="Ej. Mesero" /></label>}
+      {PERMISSION_GROUPS.map(group => <fieldset className="perm-group" key={group.title} disabled={locked || busy}>
+        <legend>{group.title}</legend>
+        {group.items.map(item => <label className="perm-row" key={item.key}>
+          <input type="checkbox" checked={locked || permissions.includes(item.key)} onChange={event => toggle(item.key, event.target.checked)} />
+          <span><strong>{item.label}</strong>{item.hint && <small>{item.hint}</small>}</span>
+        </label>)}
+      </fieldset>)}
+      {!locked && <div className="role-actions">
+        <button type="submit" className="button primary" disabled={busy || (!creating && !dirty) || (creating && !name.trim())}>{creating ? 'Crear rol' : 'Guardar permisos'}</button>
+        {selected && !creating && selected.systemKey && <button type="button" className="button secondary" disabled={busy} onClick={() => setPermissions(DEFAULT_PERMISSIONS[selected.systemKey!])}>Restaurar valores de partida</button>}
+        {selected && !creating && !selected.systemKey && <button type="button" className="button secondary danger" disabled={busy || selected.members > 0} title={selected.members > 0 ? 'Cambia primero el rol de sus integrantes' : undefined} onClick={() => void remove()}>Eliminar rol</button>}
+      </div>}
+    </form>
+  </div>
+}
 
 function CustomersPanel({ user, onError }: { user: User; onError: (message: string) => void }) {
   const [customers, setCustomers] = useState<Customer[]>([])

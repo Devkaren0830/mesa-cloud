@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Net.Mail;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.IdentityModel.Tokens;
@@ -24,6 +25,7 @@ if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton(NpgsqlDataSource.Create(connectionString));
+builder.Services.AddSingleton<IClaimsTransformation, PermissionClaimsTransformation>();
 builder.Services.AddSignalR().AddJsonProtocol(options =>
     options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
@@ -69,15 +71,21 @@ builder.Services
     });
 builder.Services.AddAuthorization(options =>
 {
-    options.AddPolicy("Pos", policy => policy.RequireRole("Administrator", "Cashier"));
-    options.AddPolicy("Kitchen", policy => policy.RequireRole("Administrator", "Kitchen", "Manager"));
-    options.AddPolicy("KitchenUpdate", policy => policy.RequireRole("Administrator", "Kitchen"));
-    options.AddPolicy("KitchenDisplay", policy => policy.RequireRole("Administrator", "Kitchen", "Manager"));
-    options.AddPolicy("Orders", policy => policy.RequireRole("Administrator", "Cashier", "Kitchen", "Manager"));
-    options.AddPolicy("Reservations", policy => policy.RequireRole("Administrator", "Manager", "Cashier"));
+    // Los permisos salen del rol actual del usuario en la base de datos (PermissionClaimsTransformation).
+    options.AddPolicy("Pos", policy => policy.RequireClaim("perm", Permissions.Pos));
+    options.AddPolicy("TablesOccupy", policy => policy.RequireClaim("perm", Permissions.TablesOccupy));
+    options.AddPolicy("Reservations", policy => policy.RequireClaim("perm", Permissions.ReservationsTable));
+    options.AddPolicy("ReservationsManage", policy => policy.RequireClaim("perm", Permissions.ReservationsManage));
+    options.AddPolicy("FloorPlanEdit", policy => policy.RequireClaim("perm", Permissions.FloorPlanEdit));
+    options.AddPolicy("MenuEdit", policy => policy.RequireClaim("perm", Permissions.MenuEdit));
+    options.AddPolicy("Kitchen", policy => policy.RequireClaim("perm", Permissions.KitchenView));
+    options.AddPolicy("KitchenDisplay", policy => policy.RequireClaim("perm", Permissions.KitchenView));
+    options.AddPolicy("KitchenUpdate", policy => policy.RequireClaim("perm", Permissions.KitchenUpdate));
+    options.AddPolicy("ReportsView", policy => policy.RequireClaim("perm", Permissions.ReportsView));
+    options.AddPolicy("CustomersView", policy => policy.RequireClaim("perm", Permissions.CustomersView));
+    options.AddPolicy("Orders", policy => policy.RequireClaim("staff", "1"));
     options.AddPolicy("CustomerOnly", policy => policy.RequireRole("Customer"));
-    options.AddPolicy("Management", policy => policy.RequireRole("Administrator", "Manager"));
-    options.AddPolicy("AdministratorOnly", policy => policy.RequireRole("Administrator"));
+    options.AddPolicy("AdministratorOnly", policy => policy.RequireClaim("perm", Permissions.Admin));
 });
 builder.Services.AddRateLimiter(options =>
 {
@@ -183,7 +191,7 @@ app.MapPost("/api/auth/register", async (RegisterRequest request, NpgsqlDataSour
     }
 
     var token = AuthToken.Create(userId, username, "Administrator", restaurantId, config["Jwt:Key"]!);
-    return Results.Created("/api/auth/login", new LoginResponse(token, username, "Administrator", restaurantName, restaurantId));
+    return Results.Created("/api/auth/login", new LoginResponse(token, username, "Administrator", restaurantName, restaurantId, "Administrator", Permissions.All));
 }).AllowAnonymous().RequireRateLimiting("register");
 
 app.MapPost("/api/auth/login", async (LoginRequest request, NpgsqlDataSource db, IConfiguration config) =>
@@ -215,8 +223,21 @@ app.MapPost("/api/auth/login", async (LoginRequest request, NpgsqlDataSource db,
     var restaurantId = reader.GetGuid(4);
     var restaurantName = reader.GetString(5);
     var token = AuthToken.Create(userId, authenticatedUsername, role, restaurantId, config["Jwt:Key"]!);
-    return Results.Ok(new LoginResponse(token, authenticatedUsername, role, restaurantName, restaurantId));
+    await reader.CloseAsync();
+    await using var accessConnection = await TenantDatabase.OpenForRestaurantAsync(db, restaurantId);
+    var access = await UserAccess.LoadAsync(accessConnection, userId);
+    return Results.Ok(new LoginResponse(token, authenticatedUsername, role, restaurantName, restaurantId, access?.RoleName ?? role, access?.Permissions ?? []));
 }).AllowAnonymous().RequireRateLimiting("login");
+
+app.MapGet("/api/auth/me", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var userId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    var access = await UserAccess.LoadAsync(connection, userId);
+    return access is null
+        ? Results.Unauthorized()
+        : Results.Ok(new CurrentAccessResponse(access.Role, access.RoleName, access.Permissions));
+}).RequireAuthorization("Orders");
 
 app.MapPost("/api/auth/change-password", async (ChangePasswordRequest request, ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
@@ -730,7 +751,7 @@ api.MapGet("/reservations", async (ClaimsPrincipal principal, NpgsqlDataSource d
             reader.IsDBNull(9) ? null : reader.GetGuid(9),
             reader.IsDBNull(10) ? null : reader.GetString(10)));
     return Results.Ok(reservations);
-}).RequireAuthorization("Management");
+}).RequireAuthorization("ReservationsManage");
 
 api.MapPatch("/reservations/{id:guid}/status", async (
     Guid id,
@@ -751,7 +772,7 @@ api.MapPatch("/reservations/{id:guid}/status", async (
         return Results.NotFound();
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("ReservationsChanged");
     return Results.NoContent();
-}).RequireAuthorization("Management");
+}).RequireAuthorization("ReservationsManage");
 
 api.MapGet("/tables/{id:guid}/reservations", async (Guid id, ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
@@ -1228,12 +1249,22 @@ api.MapGet("/users", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
     await using var connection = await TenantDatabase.OpenAsync(db, principal);
     await using var command = new NpgsqlCommand(
-        "SELECT id, username, role, created_at FROM app_users ORDER BY username",
+        """
+        SELECT u.id, u.username, u.role, u.created_at, u.role_id, r.name
+        FROM app_users u LEFT JOIN roles r ON r.id = u.role_id
+        ORDER BY u.username
+        """,
         connection);
     await using var reader = await command.ExecuteReaderAsync();
     var users = new List<object>();
     while (await reader.ReadAsync())
-        users.Add(new { Id = reader.GetGuid(0), Username = reader.GetString(1), Role = reader.GetString(2), CreatedAt = reader.GetFieldValue<DateTimeOffset>(3) });
+        users.Add(new
+        {
+            Id = reader.GetGuid(0), Username = reader.GetString(1), Role = reader.GetString(2),
+            CreatedAt = reader.GetFieldValue<DateTimeOffset>(3),
+            RoleId = reader.IsDBNull(4) ? (Guid?)null : reader.GetGuid(4),
+            RoleName = reader.IsDBNull(5) ? reader.GetString(2) : reader.GetString(5)
+        });
     return Results.Ok(users);
 }).RequireAuthorization("AdministratorOnly");
 
@@ -1241,21 +1272,25 @@ api.MapPost("/users", async (CreateUserRequest request, ClaimsPrincipal principa
 {
     var username = AccountIdentity.NormalizeUsername(request.Username);
     if (!AccountIdentity.IsValidUsername(username) ||
-        string.IsNullOrEmpty(request.Password) || request.Password.Length < 12 || request.Password.Length > 256 ||
-        !Enum.TryParse<UserRole>(request.Role, true, out var role) || !Enum.IsDefined(role))
+        string.IsNullOrEmpty(request.Password) || request.Password.Length < 12 || request.Password.Length > 256)
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["user"] = ["Provide a username (1–80 characters), password (12–256 characters), and a valid role."] });
 
     var id = Guid.NewGuid();
     var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
     await using var connection = await TenantDatabase.OpenAsync(db, principal);
     await using var transaction = await connection.BeginTransactionAsync();
+    var assignment = await RoleAssignment.ResolveAsync(connection, transaction, request.Role, request.RoleId);
+    if (assignment is null)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["role"] = ["The selected role does not exist."] });
+    var role = assignment.Role;
     await using var command = new NpgsqlCommand(
-        "INSERT INTO app_users (id, username, password_hash, role) VALUES (@id, @username, @hash, @role)",
+        "INSERT INTO app_users (id, username, password_hash, role, role_id) VALUES (@id, @username, @hash, @role, @roleId)",
         connection, transaction);
     command.Parameters.AddWithValue("id", id);
     command.Parameters.AddWithValue("username", username);
     command.Parameters.AddWithValue("hash", PasswordHash.Create(request.Password));
-    command.Parameters.AddWithValue("role", role.ToString());
+    command.Parameters.AddWithValue("role", role);
+    command.Parameters.AddWithValue("roleId", NpgsqlDbType.Uuid, (object?)assignment.RoleId ?? DBNull.Value);
     try
     {
         await command.ExecuteNonQueryAsync();
@@ -1266,7 +1301,155 @@ api.MapPost("/users", async (CreateUserRequest request, ClaimsPrincipal principa
     {
         return Results.Conflict(new { error = "A user with that username already exists." });
     }
-    return Results.Created($"/api/users/{id}", new { id, username, role = role.ToString() });
+    return Results.Created($"/api/users/{id}", new { id, username, role });
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPut("/users/{id:guid}/role", async (Guid id, RoleChangeRequest request, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    if (id == actorId)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["role"] = ["You cannot change your own role."] });
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    var assignment = await RoleAssignment.ResolveAsync(connection, transaction, request.Role, request.RoleId);
+    if (assignment is null)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["role"] = ["The selected role does not exist."] });
+    await using var command = new NpgsqlCommand("UPDATE app_users SET role = @role, role_id = @roleId WHERE id = @id", connection, transaction);
+    command.Parameters.AddWithValue("id", id);
+    command.Parameters.AddWithValue("role", assignment.Role);
+    command.Parameters.AddWithValue("roleId", NpgsqlDbType.Uuid, (object?)assignment.RoleId ?? DBNull.Value);
+    if (await command.ExecuteNonQueryAsync() == 0) return Results.NotFound();
+    await Audit.WriteAsync(connection, transaction, actorId, "user.role_changed", "user", id);
+    await transaction.CommitAsync();
+    PermissionCache.Clear();
+    return Results.NoContent();
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapGet("/roles", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await RoleStore.EnsureSystemRolesAsync(connection);
+    await using var command = new NpgsqlCommand("""
+        SELECT r.id, r.name, r.system_key, r.permissions,
+               (SELECT count(*) FROM app_users u
+                WHERE u.role_id = r.id OR (r.system_key IS NOT NULL AND u.role_id IS NULL AND u.role = r.system_key))
+        FROM roles r
+        ORDER BY CASE r.system_key WHEN 'Administrator' THEN 0 WHEN 'Manager' THEN 1 WHEN 'Cashier' THEN 2 WHEN 'Kitchen' THEN 3 ELSE 4 END, lower(r.name)
+        """, connection);
+    await using var reader = await command.ExecuteReaderAsync();
+    var roles = new List<object>();
+    while (await reader.ReadAsync())
+    {
+        var systemKey = reader.IsDBNull(2) ? null : reader.GetString(2);
+        roles.Add(new
+        {
+            Id = reader.GetGuid(0), Name = reader.GetString(1), SystemKey = systemKey,
+            Permissions = systemKey == "Administrator" ? Permissions.All : reader.GetFieldValue<string[]>(3),
+            Members = (int)reader.GetInt64(4)
+        });
+    }
+    return Results.Ok(roles);
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPost("/roles", async (RoleRequest request, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var name = request.Name?.Trim() ?? "";
+    var permissions = Permissions.Normalize(request.Permissions);
+    if (name.Length is < 1 or > 60 || permissions is null || Enum.TryParse<UserRole>(name, true, out _) || name.Equals("Staff", StringComparison.OrdinalIgnoreCase))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["role"] = ["Enter a role name of 1–60 characters (not a built-in role name) and valid permissions."] });
+    var id = Guid.NewGuid();
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var command = new NpgsqlCommand("INSERT INTO roles (id, name, permissions) VALUES (@id, @name, @permissions)", connection, transaction);
+    command.Parameters.AddWithValue("id", id);
+    command.Parameters.AddWithValue("name", name);
+    command.Parameters.AddWithValue("permissions", NpgsqlDbType.Array | NpgsqlDbType.Text, permissions);
+    try
+    {
+        await command.ExecuteNonQueryAsync();
+        await Audit.WriteAsync(connection, transaction, actorId, "role.created", "role", id);
+        await transaction.CommitAsync();
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+    {
+        return Results.Conflict(new { error = "A role with that name already exists." });
+    }
+    return Results.Created($"/api/roles/{id}", new { id });
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPut("/roles/{id:guid}", async (Guid id, RoleRequest request, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var permissions = Permissions.Normalize(request.Permissions);
+    if (permissions is null)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["role"] = ["Enter valid permissions."] });
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    string? systemKey;
+    await using (var lookup = new NpgsqlCommand("SELECT system_key FROM roles WHERE id = @id FOR UPDATE", connection, transaction))
+    {
+        lookup.Parameters.AddWithValue("id", id);
+        await using var found = await lookup.ExecuteReaderAsync();
+        if (!await found.ReadAsync()) return Results.NotFound();
+        systemKey = found.IsDBNull(0) ? null : found.GetString(0);
+    }
+    if (systemKey == "Administrator")
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["role"] = ["The Administrator role cannot be edited."] });
+    var name = request.Name?.Trim();
+    if (systemKey is null && (string.IsNullOrEmpty(name) || name.Length > 60 || Enum.TryParse<UserRole>(name, true, out _) || name.Equals("Staff", StringComparison.OrdinalIgnoreCase)))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["role"] = ["Enter a role name of 1–60 characters (not a built-in role name) and valid permissions."] });
+    await using var command = new NpgsqlCommand(
+        systemKey is null
+            ? "UPDATE roles SET name = @name, permissions = @permissions WHERE id = @id"
+            : "UPDATE roles SET permissions = @permissions WHERE id = @id",
+        connection, transaction);
+    command.Parameters.AddWithValue("id", id);
+    if (systemKey is null) command.Parameters.AddWithValue("name", name!);
+    command.Parameters.AddWithValue("permissions", NpgsqlDbType.Array | NpgsqlDbType.Text, permissions);
+    try
+    {
+        await command.ExecuteNonQueryAsync();
+        await Audit.WriteAsync(connection, transaction, actorId, "role.updated", "role", id);
+        await transaction.CommitAsync();
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+    {
+        return Results.Conflict(new { error = "A role with that name already exists." });
+    }
+    PermissionCache.Clear();
+    return Results.NoContent();
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapDelete("/roles/{id:guid}", async (Guid id, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var lookup = new NpgsqlCommand("""
+        SELECT r.system_key, (SELECT count(*) FROM app_users u WHERE u.role_id = r.id)
+        FROM roles r WHERE r.id = @id FOR UPDATE
+        """, connection, transaction);
+    lookup.Parameters.AddWithValue("id", id);
+    string? systemKey;
+    long members;
+    await using (var found = await lookup.ExecuteReaderAsync())
+    {
+        if (!await found.ReadAsync()) return Results.NotFound();
+        systemKey = found.IsDBNull(0) ? null : found.GetString(0);
+        members = found.GetInt64(1);
+    }
+    if (systemKey is not null)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["role"] = ["Built-in roles cannot be deleted."] });
+    if (members > 0)
+        return Results.Conflict(new { error = "This role still has members. Reassign them before deleting it." });
+    await using var delete = new NpgsqlCommand("DELETE FROM roles WHERE id = @id", connection, transaction);
+    delete.Parameters.AddWithValue("id", id);
+    await delete.ExecuteNonQueryAsync();
+    await Audit.WriteAsync(connection, transaction, actorId, "role.deleted", "role", id);
+    await transaction.CommitAsync();
+    PermissionCache.Clear();
+    return Results.NoContent();
 }).RequireAuthorization("AdministratorOnly");
 
 api.MapGet("/activity", async (int? limit, ClaimsPrincipal principal, NpgsqlDataSource db) =>
@@ -1284,7 +1467,7 @@ api.MapGet("/activity", async (int? limit, ClaimsPrincipal principal, NpgsqlData
     while (await reader.ReadAsync())
         entries.Add(new { Id = reader.GetGuid(0), Username = reader.GetString(1), Action = reader.GetString(2), Entity = reader.GetString(3), EntityId = reader.GetGuid(4), CreatedAt = reader.GetFieldValue<DateTimeOffset>(5) });
     return Results.Ok(entries);
-}).RequireAuthorization("Management");
+}).RequireAuthorization("AdministratorOnly");
 
 api.MapGet("/customers", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
@@ -1304,7 +1487,7 @@ api.MapGet("/customers", async (ClaimsPrincipal principal, NpgsqlDataSource db) 
             reader.GetFieldValue<DateTimeOffset>(3), reader.GetInt64(4),
             reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5)));
     return Results.Ok(customers);
-}).RequireAuthorization("Management");
+}).RequireAuthorization("CustomersView");
 
 api.MapGet("/customers/{id:guid}/orders", async (Guid id, ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
@@ -1343,7 +1526,7 @@ api.MapGet("/customers/{id:guid}/orders", async (Guid id, ClaimsPrincipal princi
                 reader.GetDecimal(16), reader.GetString(17)));
     }
     return Results.Ok(orders.Values.Select(order => order.ToResponse()));
-}).RequireAuthorization("Management");
+}).RequireAuthorization("CustomersView");
 
 api.MapGet("/menu", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
@@ -1406,7 +1589,7 @@ api.MapPost("/menu/categories", async (CategoryRequest request, ClaimsPrincipal 
     {
         return Results.Conflict(new { error = "A category with that name already exists." });
     }
-}).RequireAuthorization("AdministratorOnly");
+}).RequireAuthorization("MenuEdit");
 
 api.MapPost("/menu/items", async (MenuItemRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
 {
@@ -1443,7 +1626,7 @@ api.MapPost("/menu/items", async (MenuItemRequest request, ClaimsPrincipal princ
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["categoryId"] = ["The selected category does not exist."] });
     }
     return Results.Created($"/api/menu/items/{id}", new { id });
-}).RequireAuthorization("AdministratorOnly");
+}).RequireAuthorization("MenuEdit");
 
 api.MapPut("/menu/items/{id:guid}", async (Guid id, MenuItemRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
 {
@@ -1476,7 +1659,7 @@ api.MapPut("/menu/items/{id:guid}", async (Guid id, MenuItemRequest request, Cla
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["categoryId"] = ["The selected category does not exist."] });
     }
     return Results.NoContent();
-}).RequireAuthorization("AdministratorOnly");
+}).RequireAuthorization("MenuEdit");
 
 api.MapGet("/tables", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
@@ -1556,7 +1739,7 @@ api.MapPut("/tables/{id:guid}/occupancy", async (
 
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
     return Results.NoContent();
-}).RequireAuthorization("Pos");
+}).RequireAuthorization("TablesOccupy");
 
 api.MapPut("/tables/layout", async (TableLayoutRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
 {
@@ -1618,7 +1801,7 @@ api.MapPut("/tables/layout", async (TableLayoutRequest request, ClaimsPrincipal 
     await transaction.CommitAsync();
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
     return Results.NoContent();
-}).RequireAuthorization("AdministratorOnly");
+}).RequireAuthorization("FloorPlanEdit");
 
 api.MapGet("/floor-plan", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
@@ -1629,7 +1812,7 @@ api.MapGet("/floor-plan", async (ClaimsPrincipal principal, NpgsqlDataSource db)
         return Results.NotFound();
     var plan = JsonSerializer.Deserialize<FloorPlanDocument>(reader.GetString(0), JsonSerializerOptions.Web);
     return Results.Ok(plan ?? new FloorPlanDocument([]));
-}).RequireAuthorization("AdministratorOnly");
+}).RequireAuthorization("FloorPlanEdit");
 
 api.MapPut("/floor-plan", async (FloorPlanDocument request, ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
@@ -1657,7 +1840,7 @@ api.MapPut("/floor-plan", async (FloorPlanDocument request, ClaimsPrincipal prin
     if (await command.ExecuteNonQueryAsync() != 1)
         return Results.NotFound();
     return Results.NoContent();
-}).RequireAuthorization("AdministratorOnly");
+}).RequireAuthorization("FloorPlanEdit");
 
 api.MapPost("/floor-plan/tables", async (MarkFloorShapeAsTableRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
 {
@@ -1741,7 +1924,7 @@ api.MapPost("/floor-plan/tables", async (MarkFloorShapeAsTableRequest request, C
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
     return Results.Created($"/api/tables/{tableId}",
         new TableResponse(tableId, tableName, request.Seats, isActive, false, tableX, tableY, tableShape, roomId));
-}).RequireAuthorization("AdministratorOnly");
+}).RequireAuthorization("FloorPlanEdit");
 
 api.MapDelete("/tables/{id:guid}/floor-plan", async (Guid id, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
 {
@@ -1761,7 +1944,7 @@ api.MapDelete("/tables/{id:guid}/floor-plan", async (Guid id, ClaimsPrincipal pr
     await transaction.CommitAsync();
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
     return Results.NoContent();
-}).RequireAuthorization("AdministratorOnly");
+}).RequireAuthorization("FloorPlanEdit");
 
 api.MapPut("/tables/{id:guid}/floor-plan", async (
     Guid id,
@@ -1860,7 +2043,7 @@ api.MapPut("/tables/{id:guid}/floor-plan", async (
     await transaction.CommitAsync();
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
     return Results.NoContent();
-}).RequireAuthorization("AdministratorOnly");
+}).RequireAuthorization("FloorPlanEdit");
 
 api.MapPut("/tables/{id:guid}", async (Guid id, TableRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
 {
@@ -1904,7 +2087,7 @@ api.MapPut("/tables/{id:guid}", async (Guid id, TableRequest request, ClaimsPrin
     }
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
     return Results.NoContent();
-}).RequireAuthorization("AdministratorOnly");
+}).RequireAuthorization("FloorPlanEdit");
 
 api.MapPost("/tables", async (TableRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
 {
@@ -1952,7 +2135,7 @@ api.MapPost("/tables", async (TableRequest request, ClaimsPrincipal principal, N
     {
         return Results.Conflict(new { error = "A table with that name already exists." });
     }
-}).RequireAuthorization("AdministratorOnly");
+}).RequireAuthorization("FloorPlanEdit");
 
 api.MapPost("/orders", async (CreateOrderRequest request, ClaimsPrincipal user, NpgsqlDataSource db, IHubContext<KitchenHub> kitchen, IHubContext<RestaurantUpdatesHub> updates) =>
 {
@@ -2219,7 +2402,7 @@ api.MapGet("/reports/daily", async (DateOnly? date, ClaimsPrincipal principal, N
     await using var reader = await command.ExecuteReaderAsync();
     await reader.ReadAsync();
     return Results.Ok(new DailyReport(day, reader.GetInt64(0), reader.GetDecimal(1), reader.GetDecimal(2), reader.GetDecimal(3), reader.GetDecimal(4)));
-}).RequireAuthorization("Management");
+}).RequireAuthorization("ReportsView");
 
 app.MapHub<KitchenHub>("/hubs/kitchen").RequireAuthorization("KitchenDisplay");
 app.MapHub<RestaurantUpdatesHub>("/hubs/updates").RequireAuthorization("Orders");
@@ -2477,6 +2660,145 @@ public static class FloorPlanPlacementRules
     }
 }
 
+public static class Permissions
+{
+    public const string Admin = "admin";
+    public const string Pos = "pos";
+    public const string TablesOccupy = "tables.occupy";
+    public const string ReservationsTable = "reservations.table";
+    public const string ReservationsManage = "reservations.manage";
+    public const string FloorPlanEdit = "floorplan.edit";
+    public const string KitchenView = "kitchen.view";
+    public const string KitchenUpdate = "kitchen.update";
+    public const string ReportsView = "reports.view";
+    public const string CustomersView = "customers.view";
+    public const string MenuEdit = "menu.edit";
+
+    public static readonly string[] All =
+    [
+        Pos, TablesOccupy, ReservationsTable, ReservationsManage, FloorPlanEdit,
+        KitchenView, KitchenUpdate, ReportsView, CustomersView, MenuEdit
+    ];
+
+    /// <summary>Permisos de partida de los roles de siempre (el Administrador siempre tiene todos).</summary>
+    public static string[] DefaultsFor(string role) => role switch
+    {
+        "Administrator" => All,
+        "Manager" => [ReservationsTable, ReservationsManage, KitchenView, ReportsView, CustomersView],
+        "Cashier" => [Pos, TablesOccupy, ReservationsTable],
+        "Kitchen" => [KitchenView, KitchenUpdate],
+        _ => []
+    };
+
+    /// <summary>Valida y completa los permisos pedidos; devuelve null si hay alguno desconocido.</summary>
+    public static string[]? Normalize(IEnumerable<string>? requested)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var permission in requested ?? [])
+        {
+            if (!All.Contains(permission)) return null;
+            set.Add(permission);
+        }
+        if (set.Contains(KitchenUpdate)) set.Add(KitchenView);
+        if (set.Contains(ReservationsManage)) set.Add(ReservationsTable);
+        return All.Where(set.Contains).ToArray();
+    }
+}
+
+public sealed record UserAccess(string Role, string RoleName, Guid? RoleId, string[] Permissions)
+{
+    public static async Task<UserAccess?> LoadAsync(NpgsqlConnection connection, Guid userId)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT u.role, u.role_id, COALESCE(r.name, s.name), COALESCE(r.permissions, s.permissions)
+            FROM app_users u
+            LEFT JOIN roles r ON r.id = u.role_id
+            LEFT JOIN roles s ON u.role_id IS NULL AND s.system_key = u.role
+            WHERE u.id = @id
+            """, connection);
+        command.Parameters.AddWithValue("id", userId);
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync()) return null;
+        var role = reader.GetString(0);
+        var roleId = reader.IsDBNull(1) ? (Guid?)null : reader.GetGuid(1);
+        var roleName = reader.IsDBNull(2) ? role : reader.GetString(2);
+        var stored = reader.IsDBNull(3) ? null : reader.GetFieldValue<string[]>(3);
+        var permissions = role == "Administrator" ? global::Permissions.All : stored ?? global::Permissions.DefaultsFor(role);
+        return new UserAccess(role, roleName, roleId, permissions);
+    }
+}
+
+static class PermissionCache
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (DateTime Expires, UserAccess? Access)> Entries = new();
+    public static void Clear() => Entries.Clear();
+
+    public static async Task<UserAccess?> GetAsync(NpgsqlDataSource db, Guid restaurantId, Guid userId)
+    {
+        if (Entries.TryGetValue(userId, out var entry) && entry.Expires > DateTime.UtcNow) return entry.Access;
+        await using var connection = await TenantDatabase.OpenForRestaurantAsync(db, restaurantId);
+        var access = await UserAccess.LoadAsync(connection, userId);
+        Entries[userId] = (DateTime.UtcNow.AddSeconds(10), access);
+        return access;
+    }
+}
+
+sealed class PermissionClaimsTransformation(NpgsqlDataSource db) : IClaimsTransformation
+{
+    public async Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+    {
+        if (principal.Identity?.IsAuthenticated != true || principal.HasClaim("perm_loaded", "1")) return principal;
+        if (principal.FindFirstValue("role") == "Customer") return principal;
+        if (!Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId) ||
+            !Guid.TryParse(principal.FindFirstValue("restaurant_id"), out var restaurantId))
+            return principal;
+        var access = await PermissionCache.GetAsync(db, restaurantId, userId);
+        if (access is null) return principal;
+        var identity = new ClaimsIdentity();
+        identity.AddClaim(new Claim("perm_loaded", "1"));
+        identity.AddClaim(new Claim("staff", "1"));
+        foreach (var permission in access.Permissions) identity.AddClaim(new Claim("perm", permission));
+        if (access.Role == "Administrator") identity.AddClaim(new Claim("perm", Permissions.Admin));
+        principal.AddIdentity(identity);
+        return principal;
+    }
+}
+
+public sealed record RoleAssignmentResult(string Role, Guid? RoleId);
+
+static class RoleAssignment
+{
+    /// <summary>Resuelve el rol pedido sin salir del restaurante (RLS filtra la consulta; la llave foránea no lo haría).</summary>
+    public static async Task<RoleAssignmentResult?> ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string? role, Guid? roleId)
+    {
+        if (roleId is null)
+            return Enum.TryParse<UserRole>(role, true, out var parsed) && Enum.IsDefined(parsed) ? new RoleAssignmentResult(parsed.ToString(), null) : null;
+        await using var command = new NpgsqlCommand("SELECT system_key FROM roles WHERE id = @id", connection, transaction);
+        command.Parameters.AddWithValue("id", roleId.Value);
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync()) return null;
+        return reader.IsDBNull(0) ? new RoleAssignmentResult("Staff", roleId) : new RoleAssignmentResult(reader.GetString(0), null);
+    }
+}
+
+static class RoleStore
+{
+    public static async Task EnsureSystemRolesAsync(NpgsqlConnection connection)
+    {
+        foreach (var key in new[] { "Administrator", "Manager", "Cashier", "Kitchen" })
+        {
+            await using var command = new NpgsqlCommand("""
+                INSERT INTO roles (id, name, system_key, permissions) VALUES (@id, @key, @key, @permissions)
+                ON CONFLICT DO NOTHING
+                """, connection);
+            command.Parameters.AddWithValue("id", Guid.NewGuid());
+            command.Parameters.AddWithValue("key", key);
+            command.Parameters.AddWithValue("permissions", NpgsqlDbType.Array | NpgsqlDbType.Text, Permissions.DefaultsFor(key));
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+}
+
 static class Audit
 {
     public static async Task WriteAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid actorId, string action, string entity, Guid entityId)
@@ -2631,10 +2953,13 @@ public static class OrderPricing
 public sealed record PricingResult(decimal Discount, decimal Total);
 
 public sealed record LoginRequest(string Username, string Password);
-public sealed record LoginResponse(string Token, string Username, string Role, string RestaurantName, Guid RestaurantId);
+public sealed record LoginResponse(string Token, string Username, string Role, string RestaurantName, Guid RestaurantId, string? RoleName = null, string[]? Permissions = null);
+public sealed record CurrentAccessResponse(string Role, string RoleName, string[] Permissions);
+public sealed record RoleRequest(string? Name, List<string>? Permissions);
+public sealed record RoleChangeRequest(Guid? RoleId, string? Role);
 public sealed record RegisterRequest(string RestaurantName, string Username, string Password);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
-public sealed record CreateUserRequest(string Username, string Password, string Role);
+public sealed record CreateUserRequest(string Username, string Password, string? Role = null, Guid? RoleId = null);
 public sealed record CategoryRequest(string Name, int SortOrder = 0);
 public sealed record MenuItemRequest(Guid CategoryId, string Name, string? Description, decimal Price, string? ImageUrl, bool IsAvailable = true);
 public sealed record MenuItemResponse(Guid Id, string Name, string Description, decimal Price, string? ImageUrl, bool IsAvailable);

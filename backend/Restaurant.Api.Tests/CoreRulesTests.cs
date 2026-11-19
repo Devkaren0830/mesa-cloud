@@ -153,3 +153,35 @@ public class CoreRulesTests
         Assert.NotNull(StaffReservationRules.Validate("Juana", "3168396462", 2, now.AddHours(1), new string('x', 501), now));
     }
 }
+
+public class PermissionRulesTests
+{
+    [Fact]
+    public void Normalize_RejectsUnknownPermissions()
+    {
+        Assert.Null(Permissions.Normalize(["pos", "volar"]));
+    }
+
+    [Fact]
+    public void Normalize_AddsImpliedPermissionsAndRemovesDuplicates()
+    {
+        Assert.Equal(["kitchen.view", "kitchen.update"], Permissions.Normalize(["kitchen.update", "kitchen.update"]));
+        Assert.Equal(["reservations.table", "reservations.manage"], Permissions.Normalize(["reservations.manage"]));
+    }
+
+    [Fact]
+    public void Normalize_AcceptsEmptyAndNull()
+    {
+        Assert.Empty(Permissions.Normalize([])!);
+        Assert.Empty(Permissions.Normalize(null)!);
+    }
+
+    [Fact]
+    public void Defaults_AreValidAndAdministratorHasEverything()
+    {
+        foreach (var role in new[] { "Manager", "Cashier", "Kitchen" })
+            Assert.Equal(Permissions.DefaultsFor(role).OrderBy(x => x), Permissions.Normalize(Permissions.DefaultsFor(role))!.OrderBy(x => x));
+        Assert.Equal(Permissions.All, Permissions.DefaultsFor("Administrator"));
+        Assert.Empty(Permissions.DefaultsFor("Staff"));
+    }
+}

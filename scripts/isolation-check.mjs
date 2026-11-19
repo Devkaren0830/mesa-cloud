@@ -105,6 +105,18 @@ await denied('POST pedido de B con mesa de A', 'POST', '/api/orders', B.token,
 await denied('POST pedido de B con plato de A', 'POST', '/api/orders', B.token,
   { type: 'TakeAway', tableId: null, items: [{ menuItemId: item.id, quantity: 1, notes: null }] })
 
+// --- Roles propios ---
+console.log('\nRoles propios de A vistos por B')
+const roleA = (await call('POST', '/api/roles', A.token, { name: 'Rol secreto de A', permissions: ['pos'] })).json
+check('A creó un rol propio', !!roleA?.id)
+const rolesB = await call('GET', '/api/roles', B.token)
+check('GET /api/roles de B no incluye el rol de A', !JSON.stringify(rolesB.json).includes('Rol secreto de A'))
+await denied('PUT rol de A', 'PUT', `/api/roles/${roleA.id}`, B.token, { name: 'hackeado', permissions: [] })
+await denied('DELETE rol de A', 'DELETE', `/api/roles/${roleA.id}`, B.token)
+await denied('POST usuario en B con rol de A', 'POST', '/api/users', B.token, { username: `zz_iso_x_${run}`, password: `Contraseña-${run}-x`, roleId: roleA.id })
+const bUser = (await call('GET', '/api/users', B.token)).json[0]
+await denied('PUT rol de un usuario de B con rol de A', 'PUT', `/api/users/${bUser.id}/role`, B.token, { roleId: roleA.id })
+
 // --- Anónimo y sin token ---
 console.log('\nAcceso público y sin sesión')
 for (const path of ['/api/menu', '/api/tables', '/api/orders', '/api/users']) {

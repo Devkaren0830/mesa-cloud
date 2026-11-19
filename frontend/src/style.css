@@ -1693,3 +1693,33 @@ img, video, svg { max-width: 100%; }
 .customer-menu-card b { color: #a4532f; font-size: 17px; font-weight: 800; }
 .customer-intent-option.selected, .customer-intent-option[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px #b84a2a33; }
 @media (max-width: 760px) { .customer-header h1 { font-size: 23px; } .customer-header { border-left-width: 5px; } }
+
+/* Roles y permisos */
+.roles-layout { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.roles-list { gap: 8px; }
+.role-item { display: grid; gap: 2px; width: 100%; text-align: left; padding: 11px 13px; border: 1px solid #d6cdbb; border-radius: 12px; background: #fff; color: #242a24; }
+.role-item strong { font-size: 14px; }
+.role-item small { color: #5d6055; font-size: 12px; }
+.role-item.active { border-color: #163b32; background: #e8eee7; box-shadow: inset 3px 0 0 #163b32; }
+.role-item.new { border-style: dashed; background: transparent; }
+.role-editor { gap: 12px; }
+.role-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.role-editor-head h3 { font-size: 18px; }
+.role-editor label { font-size: 13px; }
+.perm-group { display: grid; gap: 4px; margin: 0; padding: 12px 14px; border: 1px solid #e0d9ca; border-radius: 12px; min-width: 0; }
+.perm-group legend { padding: 0 6px; font-size: 12px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; color: #a8512f; }
+.perm-group:disabled { opacity: .75; }
+.perm-row { display: flex; align-items: flex-start; gap: 10px; padding: 7px 4px; border-radius: 8px; cursor: pointer; }
+.perm-row:hover { background: #f6f5ef; }
+.perm-row input[type="checkbox"] { width: 20px; height: 20px; min-width: 20px; margin-top: 1px; padding: 0; accent-color: #163b32; }
+.perm-row span { display: grid; gap: 2px; }
+.perm-row strong { font-size: 14px; font-weight: 650; color: #242a24; }
+.perm-row small { color: #5d6055; font-size: 12px; line-height: 1.35; }
+.role-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.button.danger { color: #9b3a24; border-color: #d9a898; }
+.member-list > span { align-items: center; gap: 10px; }
+.member-list select { height: 34px; max-width: 170px; }
+@media (max-width: 760px) {
+  .roles-layout { grid-template-columns: minmax(0, 1fr); }
+  .tables-mode-switch { max-width: 100%; overflow-x: auto; }
+}

@@ -54,7 +54,7 @@ const matrix = [
   ['GET', '/api/floor-plan', undefined, ['Administrator']],
   ['GET', '/api/reports/daily', undefined, ['Administrator', 'Manager']],
   ['GET', '/api/customers', undefined, ['Administrator', 'Manager']],
-  ['GET', '/api/activity', undefined, ['Administrator', 'Manager']],
+  ['GET', '/api/activity', undefined, ['Administrator']],
   ['GET', '/api/reservations', undefined, ['Administrator', 'Manager']],
   ['PATCH', `/api/reservations/${ghost}/status`, { status: 'Confirmed' }, ['Administrator', 'Manager']],
   ['GET', '/api/orders', undefined, ALL],
@@ -88,6 +88,68 @@ for (const [method, path, body, allowed] of matrix) {
     else { failures.push(`${label} con cuenta de cliente`); console.log(`  FALLA ${label} con cuenta de cliente (status ${c.status})`) }
   }
 }
+
+
+// --- Roles propios y permisos configurables ---
+console.log('\nRoles propios')
+const check = (name, ok, detail = '') => {
+  if (ok) passed++
+  else { failures.push(name); console.log(`  FALLA ${name} ${detail}`) }
+}
+const admin = tokens.Administrator
+const forbidden = (r) => r.status === 403
+const rolesList = (await call('GET', '/api/roles', admin)).json
+check('GET /api/roles lista los 4 roles de siempre', Array.isArray(rolesList) && ['Administrator', 'Manager', 'Cashier', 'Kitchen'].every(k => rolesList.some(r => r.systemKey === k)))
+check('El Administrador tiene todos los permisos', rolesList.find(r => r.systemKey === 'Administrator')?.permissions.length >= 10)
+for (const role of ['Manager', 'Cashier', 'Kitchen']) {
+  check(`GET /api/roles con ${role} → 403`, forbidden(await call('GET', '/api/roles', tokens[role])))
+  check(`POST /api/roles con ${role} → 403`, forbidden(await call('POST', '/api/roles', tokens[role], { name: 'X', permissions: [] })))
+}
+check('Permiso desconocido → 400', (await call('POST', '/api/roles', admin, { name: 'Raro', permissions: ['volar'] })).status === 400)
+check('Nombre de rol de siempre → 400', (await call('POST', '/api/roles', admin, { name: 'Cashier', permissions: [] })).status === 400)
+const created = await call('POST', '/api/roles', admin, { name: 'Mesero', permissions: ['tables.occupy', 'reservations.table'] })
+check('Crear rol propio → 201', created.status === 201, `(${created.status} ${created.text})`)
+check('Nombre duplicado → 409', (await call('POST', '/api/roles', admin, { name: 'mesero', permissions: [] })).status === 409)
+const roleId = created.json.id
+const meseroUser = `zz_roles_mesero_${run}`
+const newUser = await call('POST', '/api/users', admin, { username: meseroUser, password, roleId })
+check('Crear usuario con rol propio → 201', newUser.status === 201, `(${newUser.status} ${newUser.text})`)
+const meseroToken = (await call('POST', '/api/auth/login', null, { username: meseroUser, password })).json?.token
+const me = (await call('GET', '/api/auth/me', meseroToken)).json
+check('/api/auth/me muestra rol propio y permisos', me?.role === 'Staff' && me.roleName === 'Mesero' && me.permissions.includes('tables.occupy') && !me.permissions.includes('pos'), JSON.stringify(me))
+const status = async (method, path, body) => (await call(method, path, meseroToken, body)).status
+check('Mesero sin "pos" no puede crear pedidos', await status('POST', '/api/orders', { type: 'TakeAway', tableId: null, items: [] }) === 403)
+check('Mesero puede marcar mesas', await status('PUT', `/api/tables/${ghost}/occupancy`, { isOccupied: true }) !== 403)
+check('Mesero no ve la lista de reservas de clientes', await status('GET', '/api/reservations') === 403)
+check('Mesero no edita el menú', await status('POST', '/api/menu/categories', {}) === 403)
+check('Mesero ve pedidos (personal)', await status('GET', '/api/orders') === 200)
+check('Mesero no gestiona equipo', await status('GET', '/api/users') === 403)
+
+// activar y desactivar permisos: efecto inmediato
+check('Activar "pos"', (await call('PUT', `/api/roles/${roleId}`, admin, { name: 'Mesero', permissions: ['pos', 'tables.occupy', 'reservations.table'] })).status === 204)
+check('Con "pos" activado el pedido ya no da 403', await status('POST', '/api/orders', { type: 'TakeAway', tableId: null, items: [] }) !== 403)
+check('Desactivar "tables.occupy"', (await call('PUT', `/api/roles/${roleId}`, admin, { name: 'Mesero', permissions: ['pos', 'reservations.table'] })).status === 204)
+check('Sin "tables.occupy" ya da 403', await status('PUT', `/api/tables/${ghost}/occupancy`, { isOccupied: true }) === 403)
+check('Dependencia: kitchen.update añade kitchen.view', (await call('PUT', `/api/roles/${roleId}`, admin, { name: 'Mesero', permissions: ['kitchen.update'] })).status === 204
+  && JSON.stringify((await call('GET', '/api/roles', admin)).json.find(r => r.id === roleId).permissions) === JSON.stringify(['kitchen.view', 'kitchen.update']))
+check('Cocina propia puede cambiar estados', await status('PATCH', `/api/orders/${ghost}/status`, { status: 'Ready' }) !== 403)
+
+// roles de siempre: permisos editables
+const cashierRole = (await call('GET', '/api/roles', admin)).json.find(r => r.systemKey === 'Cashier')
+check('Quitar "pos" al Cajero', (await call('PUT', `/api/roles/${cashierRole.id}`, admin, { permissions: ['tables.occupy'] })).status === 204)
+check('Cajero sin "pos" recibe 403 al cobrar', (await call('POST', `/api/orders/${ghost}/checkout`, tokens.Cashier, { method: 'Cash' })).status === 403)
+check('Restaurar permisos del Cajero', (await call('PUT', `/api/roles/${cashierRole.id}`, admin, { permissions: ['pos', 'tables.occupy', 'reservations.table'] })).status === 204)
+const adminRole = (await call('GET', '/api/roles', admin)).json.find(r => r.systemKey === 'Administrator')
+check('El rol Administrador no se edita', (await call('PUT', `/api/roles/${adminRole.id}`, admin, { permissions: [] })).status === 400)
+check('Los roles de siempre no se borran', (await call('DELETE', `/api/roles/${cashierRole.id}`, admin)).status === 400)
+
+// borrar rol con miembros y reasignar
+check('Borrar rol con miembros → 409', (await call('DELETE', `/api/roles/${roleId}`, admin)).status === 409)
+const memberId = (await call('GET', '/api/users', admin)).json.find(u => u.username === meseroUser).id
+check('Reasignar al usuario a Cocina', (await call('PUT', `/api/users/${memberId}/role`, admin, { role: 'Kitchen' })).status === 204)
+check('Tras reasignar, el usuario pierde el rol propio al instante', await status('PATCH', `/api/orders/${ghost}/status`, { status: 'Ready' }) !== 403 && await status('GET', '/api/reservations') === 403)
+check('No se puede cambiar el propio rol', (await call('PUT', `/api/users/${(await call('GET', '/api/users', admin)).json.find(u => u.username.startsWith('zz_roles_admin')).id}/role`, admin, { role: 'Cashier' })).status === 400)
+check('Borrar rol sin miembros → 204', (await call('DELETE', `/api/roles/${roleId}`, admin)).status === 204)
 
 console.log(`\n${passed} comprobaciones correctas, ${failures.length} fallidas.`)
 if (failures.length) process.exit(1)
