@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Net.Mail;
+using MailKit;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -2976,16 +2977,19 @@ sealed class EmailWorker(EmailQueue queue, ILogger<EmailWorker> logger) : Backgr
             {
                 try
                 {
-                    using var client = new System.Net.Mail.SmtpClient(settings.Host, settings.Port)
-                    {
-                        EnableSsl = settings.EnableSsl,
-                        Timeout = 15_000
-                    };
+                    // MailKit maneja bien STARTTLS/AUTH con proveedores como Brevo (System.Net.Mail fallaba con "authenticate first").
+                    var security = settings.Port == 465
+                        ? MailKit.Security.SecureSocketOptions.SslOnConnect
+                        : settings.EnableSsl ? MailKit.Security.SecureSocketOptions.StartTls : MailKit.Security.SecureSocketOptions.None;
+                    using var client = new MailKit.Net.Smtp.SmtpClient { Timeout = 15_000 };
+                    await client.ConnectAsync(settings.Host, settings.Port, security, stoppingToken);
                     if (!string.IsNullOrEmpty(settings.User))
-                        client.Credentials = new System.Net.NetworkCredential(settings.User, settings.Password);
-                    using var mail = new MailMessage { From = new MailAddress(settings.From, settings.FromName), Subject = message.Subject, Body = message.Body, IsBodyHtml = false };
-                    mail.To.Add(message.To);
-                    await client.SendMailAsync(mail, stoppingToken);
+                        await client.AuthenticateAsync(settings.User, settings.Password, stoppingToken);
+                    var mail = new MimeKit.MimeMessage { Subject = message.Subject, Body = new MimeKit.TextPart("plain") { Text = message.Body } };
+                    mail.From.Add(new MimeKit.MailboxAddress(settings.FromName, settings.From));
+                    mail.To.Add(MimeKit.MailboxAddress.Parse(message.To));
+                    await client.SendAsync(mail, stoppingToken);
+                    await client.DisconnectAsync(true, stoppingToken);
                     break;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)

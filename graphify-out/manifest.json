@@ -12,16 +12,16 @@
     "semantic_hash": "cec51f80ac04a995e9f4bd15188a2e12"
   },
   "backend/Restaurant.Api/Program.cs": {
-    "mtime": 1795099203.8037398,
-    "seen": 1795099544.7970355,
-    "ast_hash": "60b88cd922bb03ce5bef9ef2fbcea3e3",
+    "mtime": 1795122331.0869207,
+    "seen": 1795122602.1839309,
+    "ast_hash": "9b7c3cd9b592cf688fc272ee7aca3aae",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Restaurant.Api.csproj": {
-    "mtime": 1792949926.7092752,
-    "seen": 1795023244.223499,
-    "ast_hash": "b95fa76ab882f340fa426dcb84f3291f",
-    "semantic_hash": "b95fa76ab882f340fa426dcb84f3291f"
+    "mtime": 1795122237.480811,
+    "seen": 1795122602.1839366,
+    "ast_hash": "784ad64dbab8fc4a5e8cf545c1ff5c56",
+    "semantic_hash": ""
   },
   "backend/Restaurant.Api/appsettings.json": {
     "mtime": 1792949926.7122753,
@@ -79,9 +79,9 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1795099519.4876785,
-    "seen": 1795099544.7976243,
-    "ast_hash": "65a54d82d5d4e76d5abb06511fc669ce",
+    "mtime": 1795122587.743079,
+    "seen": 1795122602.1849399,
+    "ast_hash": "6477af2d02e152c908d4eaba4d3d4c5a",
     "semantic_hash": ""
   },
   "README.md": {
@@ -232,6 +232,12 @@
     "mtime": 1795099049.8549936,
     "seen": 1795099544.7976203,
     "ast_hash": "f0bd53478d06c55a52cd404123629573",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/017_user_active.sql": {
+    "mtime": 1795096658.5193837,
+    "seen": 1795099550.1912563,
+    "ast_hash": "e084f115e901196bb88da3e6b7407fee",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
