@@ -119,6 +119,9 @@ await denied('PUT rol de un usuario de B con rol de A', 'PUT', `/api/users/${bUs
 
 await denied('Vista previa en B con el rol de A', 'POST', `/api/roles/${roleA.id}/preview`, B.token)
 
+await denied('Desactivar a un usuario de A desde B', 'PUT', `/api/users/${bUser.id === undefined ? 'x' : (await call('GET', '/api/users', A.token)).json[0].id}/active`, B.token, { isActive: false })
+await denied('Restablecer la contraseña de un usuario de A desde B', 'PUT', `/api/users/${(await call('GET', '/api/users', A.token)).json[0].id}/password`, B.token, { newPassword: 'OtraContraseña-123456' })
+
 // --- Anónimo y sin token ---
 console.log('\nAcceso público y sin sesión')
 for (const path of ['/api/menu', '/api/tables', '/api/orders', '/api/users']) {

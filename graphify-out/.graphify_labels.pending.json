@@ -24,7 +24,7 @@
   "22": "CustomerRegisterRequest",
   "23": "CustomerReservationStatusRequest",
   "24": "isolation-check.mjs",
-  "25": "AuthToken.CreateToken",
+  "25": "FloorPlanObject",
   "26": "DirectoryVisibilityResponse",
   "27": "LoginRequest",
   "28": "PermissionCache",
@@ -44,5 +44,7 @@
   "42": "PublicRestaurantResponse",
   "43": "RoleChangeRequest",
   "44": "LoginResponse",
-  "45": "TableResponse"
+  "45": "TableResponse",
+  "46": "ResetPasswordRequest",
+  "47": "UserActiveRequest"
 }

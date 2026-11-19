@@ -11,7 +11,7 @@ type OrderType = 'DineIn' | 'Takeaway' | 'Delivery' | 'QuickSale'
 type Status = 'Pending' | 'Preparing' | 'Ready' | 'Served' | 'Completed' | 'Cancelled'
 type User = { token: string; username: string; role: Role; restaurantName: string; restaurantId: string; roleName?: string; permissions?: string[]; isPreview?: boolean }
 type RoleRecord = { id: string; name: string; systemKey: 'Administrator' | 'Manager' | 'Cashier' | 'Kitchen' | null; permissions: string[]; members: number }
-type StaffMember = { id: string; username: string; role: string; roleId: string | null; roleName: string; createdAt: string }
+type StaffMember = { id: string; username: string; role: string; roleId: string | null; roleName: string; createdAt: string; isActive: boolean }
 type MenuItem = { id: string; name: string; description: string; price: number; imageUrl: string | null; isAvailable: boolean }
 type Category = { id: string; name: string; sortOrder: number; items: MenuItem[] }
 type DiningTable = { id: string; name: string; seats: number; isActive: boolean; isOccupied: boolean; isVisibleInFloorPlan: boolean; x: number | null; y: number | null; shape: 'round' | 'square'; roomId: string | null; isManuallyOccupied: boolean; hasActiveOrder: boolean; isReserved: boolean }
@@ -115,7 +115,10 @@ const activityLabels: Record<string, string> = {
   'role created': 'Rol creado',
   'role updated': 'Permisos de un rol actualizados',
   'role deleted': 'Rol eliminado',
-  'user role changed': 'Rol de un usuario cambiado'
+  'user role changed': 'Rol de un usuario cambiado',
+  'user deactivated': 'Cuenta desactivada',
+  'user activated': 'Cuenta reactivada',
+  'user password reset': 'Contraseña de un usuario restablecida'
 }
 const errorTranslations: Record<string, string> = {
   'Invalid username or password.': 'El usuario o la contraseña no son correctos.',
@@ -127,6 +130,8 @@ const errorTranslations: Record<string, string> = {
   'A role with that name already exists.': 'Ya existe un rol con ese nombre.',
   'The selected role does not exist.': 'El rol elegido no existe.',
   'You cannot change your own role.': 'No puedes cambiar tu propio rol.',
+  'You cannot deactivate your own account.': 'No puedes desactivar tu propia cuenta.',
+  'Use the Account page to change your own password.': 'Para cambiar tu propia contraseña usa la sección Cuenta.',
   'That username is already registered. Choose another one.': 'Ese nombre de usuario ya está registrado. Elige otro.',
   'A user with that username already exists.': 'Ya existe un usuario con ese nombre.',
   'Username and password are required.': 'Se requieren el nombre de usuario y la contraseña.',
@@ -2271,6 +2276,8 @@ function SetupPanel({ user, onError, onPreview }: {
   const [staffName, setStaffName] = useState('')
   const [staffPassword, setStaffPassword] = useState('')
   const [staffRoleId, setStaffRoleId] = useState('')
+  const [resetFor, setResetFor] = useState<string | null>(null)
+  const [resetPassword, setResetPassword] = useState('')
   const publicMenuUrl = new URL(window.location.pathname, window.location.origin)
   publicMenuUrl.searchParams.set('menu', user.restaurantId)
   const loadRoles = useCallback(async () => {
@@ -2289,6 +2296,34 @@ function SetupPanel({ user, onError, onPreview }: {
     ]).then(([users, events, directory]) => { setStaff(users); setActivity(events); setDirectoryListed(directory.isListed) })
       .catch(reason => onError(reason instanceof Error ? translateError(reason.message) : 'No se pudieron cargar los usuarios ni el registro de actividad.'))
   }, [user.token, onError, loadRoles])
+  async function setMemberActive(member: StaffMember, isActive: boolean) {
+    if (!isActive && !window.confirm(`¿Desactivar a ${member.username}? No podrá iniciar sesión y perderá el acceso al instante. Puedes reactivarla cuando quieras.`)) return
+    onError('')
+    setSuccess('')
+    try {
+      await api(`/users/${member.id}/active`, user.token, { method: 'PUT', body: JSON.stringify({ isActive }) })
+      const [users, events] = await Promise.all([api<StaffMember[]>('/users', user.token), api<typeof activity>('/activity?limit=20', user.token)])
+      setStaff(users)
+      setActivity(events)
+      setSuccess(isActive ? `Se reactivó la cuenta de ${member.username}.` : `Se desactivó la cuenta de ${member.username}.`)
+    } catch (reason) {
+      onError(reason instanceof Error ? translateError(reason.message) : 'No se pudo actualizar la cuenta.')
+    }
+  }
+  async function submitPasswordReset(event: React.FormEvent<HTMLFormElement>, member: StaffMember) {
+    event.preventDefault()
+    onError('')
+    setSuccess('')
+    try {
+      await api(`/users/${member.id}/password`, user.token, { method: 'PUT', body: JSON.stringify({ newPassword: resetPassword }) })
+      setActivity(await api<typeof activity>('/activity?limit=20', user.token))
+      setResetFor(null)
+      setResetPassword('')
+      setSuccess(`Se restableció la contraseña de ${member.username}. Entrégale la nueva contraseña; ya no sirve la anterior.`)
+    } catch (reason) {
+      onError(reason instanceof Error ? translateError(reason.message) : 'No se pudo restablecer la contraseña.')
+    }
+  }
   async function changeMemberRole(member: StaffMember, roleId: string) {
     onError('')
     setSuccess('')
@@ -2364,13 +2399,25 @@ function SetupPanel({ user, onError, onPreview }: {
         <button className="button primary" disabled={busy}>Crear cuenta</button>
         <div className="setup-list member-list">{staff.map(member => {
           const currentRoleId = member.roleId ?? roles.find(role => role.systemKey === member.role)?.id ?? ''
-          return <span key={member.id}>{member.username}
-            {member.username === user.username
-              ? <small>{member.role === 'Staff' ? member.roleName : roleLabels[member.role as Role] || member.role} (tú)</small>
-              : <select aria-label={`Rol de ${member.username}`} value={currentRoleId} onChange={event => void changeMemberRole(member, event.target.value)}>
-                  {roles.map(role => <option key={role.id} value={role.id}>{role.systemKey ? roleLabels[role.systemKey] : role.name}</option>)}
-                </select>}
-          </span>
+          const isMe = member.username === user.username
+          return <div className={`member-row${member.isActive ? '' : ' inactive'}`} key={member.id}>
+            <div className="member-main">
+              <strong>{member.username}{!member.isActive && <em className="member-badge">Inactiva</em>}</strong>
+              {isMe
+                ? <small>{member.role === 'Staff' ? member.roleName : roleLabels[member.role as Role] || member.role} (tú)</small>
+                : <select aria-label={`Rol de ${member.username}`} value={currentRoleId} disabled={!member.isActive} onChange={event => void changeMemberRole(member, event.target.value)}>
+                    {roles.map(role => <option key={role.id} value={role.id}>{role.systemKey ? roleLabels[role.systemKey] : role.name}</option>)}
+                  </select>}
+            </div>
+            {!isMe && <div className="member-actions">
+              <button type="button" className="text-button" onClick={() => { setResetFor(resetFor === member.id ? null : member.id); setResetPassword('') }}>Restablecer contraseña</button>
+              <button type="button" className="text-button" onClick={() => void setMemberActive(member, !member.isActive)}>{member.isActive ? 'Desactivar' : 'Reactivar'}</button>
+            </div>}
+            {resetFor === member.id && <form className="member-reset" onSubmit={event => void submitPasswordReset(event, member)}>
+              <input type="password" autoComplete="new-password" value={resetPassword} onChange={event => setResetPassword(event.target.value)} placeholder="Nueva contraseña (mínimo 12 caracteres)" minLength={12} maxLength={256} required autoFocus />
+              <button className="button primary" type="submit">Guardar</button>
+            </form>}
+          </div>
         })}</div>
       </form>
     </div>

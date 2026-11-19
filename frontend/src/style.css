@@ -1731,3 +1731,17 @@ img, video, svg { max-width: 100%; }
 .role-preview div { display: grid; gap: 2px; min-width: 0; flex: 1 1 220px; }
 .role-preview strong { font-size: 14px; color: #7a3519; }
 .role-preview small { color: #5d6055; font-size: 12px; line-height: 1.4; }
+
+/* Equipo: cuentas activas e inactivas */
+.member-list { gap: 10px; }
+.member-row { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+.member-row:first-child { border-top: 0; padding-top: 0; }
+.member-main { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.member-main strong { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #242a24; }
+.member-main small { color: #5d6055; font-size: 12px; }
+.member-badge { font-style: normal; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #f1d8c8; color: #8a4a33; }
+.member-row.inactive .member-main strong { color: #6b6f68; text-decoration: line-through; text-decoration-color: #b9b3a3; }
+.member-actions { display: flex; flex-wrap: wrap; gap: 14px; }
+.member-actions .text-button { font-size: 13px; }
+.member-reset { display: flex; gap: 8px; flex-wrap: wrap; }
+.member-reset input { flex: 1 1 220px; min-width: 0; }

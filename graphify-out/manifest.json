@@ -12,9 +12,9 @@
     "semantic_hash": "cec51f80ac04a995e9f4bd15188a2e12"
   },
   "backend/Restaurant.Api/Program.cs": {
-    "mtime": 1795095929.3308132,
-    "seen": 1795095952.6489122,
-    "ast_hash": "0d41519e2021a92bf3b86a22f77914a0",
+    "mtime": 1795096736.0108504,
+    "seen": 1795096798.3183353,
+    "ast_hash": "744390465ddda452d4b0f400b385c57b",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Restaurant.Api.csproj": {
@@ -43,9 +43,9 @@
     "semantic_hash": "a06b7960d4e37bed1f04a2e49ce8639e"
   },
   "frontend/src/App.tsx": {
-    "mtime": 1795095808.0728924,
-    "seen": 1795095952.6490808,
-    "ast_hash": "64dcc4b6ea5c41c748ac8ac146820e95",
+    "mtime": 1795096690.2737076,
+    "seen": 1795096798.3186533,
+    "ast_hash": "2b1d949e1e83845be2dadeb6247a13d9",
     "semantic_hash": ""
   },
   "frontend/src/main.tsx": {
@@ -79,9 +79,9 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1795095929.3322408,
-    "seen": 1795095952.6492918,
-    "ast_hash": "b19e596376dc5386859d1888c101f4e1",
+    "mtime": 1795096782.96019,
+    "seen": 1795096798.3190124,
+    "ast_hash": "d7144d904c09b8434e000b6c51c414ab",
     "semantic_hash": ""
   },
   "README.md": {
@@ -193,21 +193,27 @@
     "semantic_hash": ""
   },
   "scripts/isolation-check.mjs": {
-    "mtime": 1795095827.8378198,
-    "seen": 1795095952.649287,
-    "ast_hash": "2d3bc5323bf872b337e0ad0bf44719fe",
+    "mtime": 1795096708.9162004,
+    "seen": 1795096798.319004,
+    "ast_hash": "4181784d0530eb89172a5e45fcfbb5a8",
     "semantic_hash": ""
   },
   "scripts/roles-check.mjs": {
-    "mtime": 1795095855.399872,
-    "seen": 1795095952.6492894,
-    "ast_hash": "c7969f1d72f1c95ba004f013e52a608e",
+    "mtime": 1795096708.9216096,
+    "seen": 1795096798.3190086,
+    "ast_hash": "787ee45b0d816d80bec6ccb122090875",
     "semantic_hash": ""
   },
   ".claude/launch.json": {
     "mtime": 1795095552.5047207,
     "seen": 1795095952.6480331,
     "ast_hash": "3b2dcf7490a5fcc1561de9a683e3a443",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/016_custom_roles.sql": {
+    "mtime": 1795055024.387868,
+    "seen": 1795095956.4219658,
+    "ast_hash": "c124aea2f739ee66e748d092d1a0a249",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

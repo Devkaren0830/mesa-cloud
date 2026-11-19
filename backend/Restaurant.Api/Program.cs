@@ -208,7 +208,7 @@ app.MapPost("/api/auth/login", async (LoginRequest request, NpgsqlDataSource db,
 
     await using var connection = await TenantDatabase.OpenForLoginAsync(db, username);
     await using var command = new NpgsqlCommand(
-        "SELECT u.id, u.username, u.password_hash, u.role, u.restaurant_id, r.name FROM app_users u JOIN restaurants r ON r.id = u.restaurant_id WHERE u.username = @username",
+        "SELECT u.id, u.username, u.password_hash, u.role, u.restaurant_id, r.name FROM app_users u JOIN restaurants r ON r.id = u.restaurant_id WHERE u.username = @username AND u.is_active",
         connection);
     command.Parameters.AddWithValue("username", username);
     await using var reader = await command.ExecuteReaderAsync();
@@ -1251,7 +1251,7 @@ api.MapGet("/users", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
     await using var connection = await TenantDatabase.OpenAsync(db, principal);
     await using var command = new NpgsqlCommand(
         """
-        SELECT u.id, u.username, u.role, u.created_at, u.role_id, r.name
+        SELECT u.id, u.username, u.role, u.created_at, u.role_id, r.name, u.is_active
         FROM app_users u LEFT JOIN roles r ON r.id = u.role_id
         ORDER BY u.username
         """,
@@ -1264,7 +1264,8 @@ api.MapGet("/users", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
             Id = reader.GetGuid(0), Username = reader.GetString(1), Role = reader.GetString(2),
             CreatedAt = reader.GetFieldValue<DateTimeOffset>(3),
             RoleId = reader.IsDBNull(4) ? (Guid?)null : reader.GetGuid(4),
-            RoleName = reader.IsDBNull(5) ? reader.GetString(2) : reader.GetString(5)
+            RoleName = reader.IsDBNull(5) ? reader.GetString(2) : reader.GetString(5),
+            IsActive = reader.GetBoolean(6)
         });
     return Results.Ok(users);
 }).RequireAuthorization("AdministratorOnly");
@@ -1303,6 +1304,41 @@ api.MapPost("/users", async (CreateUserRequest request, ClaimsPrincipal principa
         return Results.Conflict(new { error = "A user with that username already exists." });
     }
     return Results.Created($"/api/users/{id}", new { id, username, role });
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPut("/users/{id:guid}/active", async (Guid id, UserActiveRequest request, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    if (id == actorId && !request.IsActive)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["user"] = ["You cannot deactivate your own account."] });
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var command = new NpgsqlCommand("UPDATE app_users SET is_active = @active WHERE id = @id", connection, transaction);
+    command.Parameters.AddWithValue("id", id);
+    command.Parameters.AddWithValue("active", request.IsActive);
+    if (await command.ExecuteNonQueryAsync() == 0) return Results.NotFound();
+    await Audit.WriteAsync(connection, transaction, actorId, request.IsActive ? "user.activated" : "user.deactivated", "user", id);
+    await transaction.CommitAsync();
+    PermissionCache.Clear();
+    return Results.NoContent();
+}).RequireAuthorization("AdministratorOnly");
+
+api.MapPut("/users/{id:guid}/password", async (Guid id, ResetPasswordRequest request, ClaimsPrincipal principal, NpgsqlDataSource db) =>
+{
+    var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    if (id == actorId)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["password"] = ["Use the Account page to change your own password."] });
+    if (string.IsNullOrEmpty(request.NewPassword) || request.NewPassword.Length < 12 || request.NewPassword.Length > 256)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["password"] = ["Password must be 12–256 characters."] });
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    await using var transaction = await connection.BeginTransactionAsync();
+    await using var command = new NpgsqlCommand("UPDATE app_users SET password_hash = @hash WHERE id = @id", connection, transaction);
+    command.Parameters.AddWithValue("id", id);
+    command.Parameters.AddWithValue("hash", PasswordHash.Create(request.NewPassword));
+    if (await command.ExecuteNonQueryAsync() == 0) return Results.NotFound();
+    await Audit.WriteAsync(connection, transaction, actorId, "user.password_reset", "user", id);
+    await transaction.CommitAsync();
+    return Results.NoContent();
 }).RequireAuthorization("AdministratorOnly");
 
 api.MapPut("/users/{id:guid}/role", async (Guid id, RoleChangeRequest request, ClaimsPrincipal principal, NpgsqlDataSource db) =>
@@ -2743,7 +2779,7 @@ public sealed record UserAccess(string Role, string RoleName, Guid? RoleId, stri
             await using var preview = new NpgsqlCommand("""
                 SELECT r.system_key, r.name, r.permissions FROM roles r
                 WHERE r.id = @role AND r.system_key IS DISTINCT FROM 'Administrator'
-                  AND EXISTS (SELECT 1 FROM app_users u WHERE u.id = @user AND u.role = 'Administrator')
+                  AND EXISTS (SELECT 1 FROM app_users u WHERE u.id = @user AND u.role = 'Administrator' AND u.is_active)
                 """, connection);
             preview.Parameters.AddWithValue("role", previewRoleId.Value);
             preview.Parameters.AddWithValue("user", userId);
@@ -2757,7 +2793,7 @@ public sealed record UserAccess(string Role, string RoleName, Guid? RoleId, stri
             FROM app_users u
             LEFT JOIN roles r ON r.id = u.role_id
             LEFT JOIN roles s ON u.role_id IS NULL AND s.system_key = u.role
-            WHERE u.id = @id
+            WHERE u.id = @id AND u.is_active
             """, connection);
         command.Parameters.AddWithValue("id", userId);
         await using var reader = await command.ExecuteReaderAsync();
@@ -3001,6 +3037,8 @@ public sealed record LoginResponse(string Token, string Username, string Role, s
 public sealed record CurrentAccessResponse(string Role, string RoleName, string[] Permissions);
 public sealed record RoleRequest(string? Name, List<string>? Permissions);
 public sealed record RoleChangeRequest(Guid? RoleId, string? Role);
+public sealed record UserActiveRequest(bool IsActive);
+public sealed record ResetPasswordRequest(string NewPassword);
 public sealed record RegisterRequest(string RestaurantName, string Username, string Password);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public sealed record CreateUserRequest(string Username, string Password, string? Role = null, Guid? RoleId = null);

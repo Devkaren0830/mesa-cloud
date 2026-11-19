@@ -177,5 +177,33 @@ check('Quitar "pos" al rol afecta a la vista previa abierta', (await call('PUT',
 check('El administrador sigue con todos sus permisos', (await call('GET', '/api/users', admin)).status === 200)
 check('Borrar el rol invalida la vista previa abierta', (await call('DELETE', `/api/roles/${previewRole}`, admin)).status === 204 && await pStatus('GET', '/api/orders') === 403)
 
+
+// --- Desactivar cuentas y restablecer contraseñas ---
+console.log('\nAdministrar personas')
+const staffName = `zz_roles_baja_${run}`
+await call('POST', '/api/users', admin, { username: staffName, password, role: 'Cashier' })
+const staffId = (await call('GET', '/api/users', admin)).json.find(u => u.username === staffName).id
+const staffToken = (await call('POST', '/api/auth/login', null, { username: staffName, password })).json?.token
+check('La cuenta nueva entra y su listado dice activa', !!staffToken && (await call('GET', '/api/users', admin)).json.find(u => u.id === staffId).isActive === true)
+check('Con su token puede ver pedidos', (await call('GET', '/api/orders', staffToken)).status === 200)
+for (const role of ['Manager', 'Cashier', 'Kitchen']) {
+  check(`Desactivar con ${role} → 403`, forbidden(await call('PUT', `/api/users/${staffId}/active`, tokens[role], { isActive: false })))
+  check(`Restablecer contraseña con ${role} → 403`, forbidden(await call('PUT', `/api/users/${staffId}/password`, tokens[role], { newPassword: 'OtraContraseña-123456' })))
+}
+const adminId = (await call('GET', '/api/users', admin)).json.find(u => u.username.startsWith('zz_roles_admin')).id
+check('No puedes desactivar tu propia cuenta', (await call('PUT', `/api/users/${adminId}/active`, admin, { isActive: false })).status === 400)
+check('No restableces tu propia contraseña por aquí', (await call('PUT', `/api/users/${adminId}/password`, admin, { newPassword: 'OtraContraseña-123456' })).status === 400)
+check('Contraseña nueva demasiado corta → 400', (await call('PUT', `/api/users/${staffId}/password`, admin, { newPassword: 'corta' })).status === 400)
+check('Desactivar usuario inexistente → 404', (await call('PUT', `/api/users/${ghost}/active`, admin, { isActive: false })).status === 404)
+check('Desactivar la cuenta → 204', (await call('PUT', `/api/users/${staffId}/active`, admin, { isActive: false })).status === 204)
+check('Su token deja de servir al instante', (await call('GET', '/api/orders', staffToken)).status === 403)
+check('Ya no puede iniciar sesión', (await call('POST', '/api/auth/login', null, { username: staffName, password })).status === 401)
+check('El listado la marca inactiva', (await call('GET', '/api/users', admin)).json.find(u => u.id === staffId).isActive === false)
+const newPassword = `Nueva-${run}-contraseña`
+check('Restablecer contraseña → 204', (await call('PUT', `/api/users/${staffId}/password`, admin, { newPassword })).status === 204)
+check('Reactivar la cuenta → 204', (await call('PUT', `/api/users/${staffId}/active`, admin, { isActive: true })).status === 204)
+check('La contraseña vieja ya no sirve', (await call('POST', '/api/auth/login', null, { username: staffName, password })).status === 401)
+check('La contraseña nueva sí', (await call('POST', '/api/auth/login', null, { username: staffName, password: newPassword })).status === 200)
+
 console.log(`\n${passed} comprobaciones correctas, ${failures.length} fallidas.`)
 if (failures.length) process.exit(1)
