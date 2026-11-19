@@ -592,7 +592,7 @@ function App() {
           </div>
           <div className="menu-grid">
             {filteredItems.map(item => <button key={item.id} className="menu-card" onClick={() => addToCart(item)}>
-              <span className="item-emoji">{item.imageUrl ? <img src={item.imageUrl} alt="" /> : '☕'}</span><span className="item-name">{item.name}</span><span className="item-description">{item.description || 'Recién preparado'}</span><strong>{money(item.price)}</strong>
+              <span className="item-emoji"><DishImage url={item.imageUrl} name={item.name} /></span><span className="item-name">{item.name}</span><span className="item-description">{item.description || 'Recién preparado'}</span><strong>{money(item.price)}</strong>
             </button>)}
             {filteredItems.length === 0 && <div className="empty-state">Todavía no hay productos disponibles en esta categoría.</div>}
           </div>
@@ -708,6 +708,15 @@ function AccountPanel({ user, onError, onChanged }: { user: User; onError: (mess
       <button className="button primary" disabled={busy}>{busy ? 'Guardando…' : 'Cambiar contraseña'}</button>
     </form>
   </section>
+}
+
+// Foto del producto; si no hay imagen o falla al cargar, muestra un recuadro con la inicial del plato.
+function DishImage({ url, name }: { url: string | null; name: string }) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => setFailed(false), [url])
+  if (url && !failed) return <img src={url} alt={name} loading="lazy" onError={() => setFailed(true)} />
+  const hue = [...name].reduce((sum, character) => sum + character.charCodeAt(0), 0) % 360
+  return <span className="dish-placeholder" aria-hidden="true" style={{ background: `hsl(${hue} 55% 90%)`, color: `hsl(${hue} 45% 28%)` }}>{name.trim().slice(0, 1).toUpperCase() || '🍽️'}</span>
 }
 
 // Íconos del menú (SVG propios, heredan el color del texto)
@@ -2063,7 +2072,8 @@ function MenuPanel({ user, categories, onRefresh, onError }: {
         <label>Descripción<input value={itemDescription} onChange={event => setItemDescription(event.target.value)} maxLength={500} /></label>
         <label>Categoría<select value={itemCategory} onChange={event => setItemCategory(event.target.value)} required><option value="">Elige una categoría</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
         <label>Precio<input type="number" min="0" max="1000000" step="0.01" value={itemPrice} onChange={event => setItemPrice(event.target.value)} required /></label>
-        <label>URL de la imagen<input type="url" value={itemImageUrl} onChange={event => setItemImageUrl(event.target.value)} /></label>
+        <label>URL de la imagen<input type="url" value={itemImageUrl} onChange={event => setItemImageUrl(event.target.value)} placeholder="https://…/foto.jpg" /></label>
+        {itemImageUrl && <img className="image-preview" src={itemImageUrl} alt="Vista previa de la foto" onLoad={event => { event.currentTarget.style.display = 'block' }} onError={event => { event.currentTarget.style.display = 'none' }} />}
         <button className="button primary" disabled={busy || categories.length === 0}>Agregar producto</button>
         <div className="setup-list item-admin-list">{categories.flatMap(category => category.items.map(item => ({ ...item, categoryId: category.id }))).map(item =>
           <div className="menu-admin-row" key={item.id}>
@@ -2296,6 +2306,8 @@ function CustomersPanel({ user, onError }: { user: User; onError: (message: stri
   </section>
 }
 
+const GUEST_CONTACT_KEY = 'mesa-guest-contact'
+
 function CustomerPortal({ restaurantId }: { restaurantId: string }) {
   const sessionKey = CUSTOMER_SESSION_KEY
   const [menu, setMenu] = useState<PublicMenu | null>(null)
@@ -2309,6 +2321,19 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
   const [reservationDateTime, setReservationDateTime] = useState(() => localDateTimeInput(new Date(Date.now() + 60 * 60_000)))
   const [reservationPartySize, setReservationPartySize] = useState('2')
   const [reservationNotes, setReservationNotes] = useState('')
+  const [rememberContact, setRememberContact] = useState(false)
+  const [lastReservation, setLastReservation] = useState<{ name: string; at: string; people: number; table: string | null; notes: string } | null>(null)
+  useEffect(() => {
+    // Datos de contacto guardados solo en este dispositivo, y solo si el cliente lo aceptó antes.
+    try {
+      const saved = JSON.parse(localStorage.getItem(GUEST_CONTACT_KEY) || 'null') as { name?: string; phone?: string } | null
+      if (saved?.name || saved?.phone) {
+        setName(saved.name || '')
+        setPhone(saved.phone || '')
+        setRememberContact(true)
+      }
+    } catch { /* sin almacenamiento disponible */ }
+  }, [])
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null)
   const [publicFloorPlan, setPublicFloorPlan] = useState<PublicFloorPlan>({ objects: [], tables: [] })
   const [reservationRoomId, setReservationRoomId] = useState<string | null>(null)
@@ -2522,6 +2547,28 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
     }
   }
 
+  const availabilityLabel = (() => {
+    const date = new Date(reservationDateTime)
+    return Number.isNaN(date.getTime()) ? 'la hora elegida' : date.toLocaleString('es', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
+  })()
+  function renderReservationTable(table: PublicTable, style: React.CSSProperties, shape: 'round' | 'square') {
+    const unavailable = table.isOccupied || table.seats < Number(reservationPartySize)
+    const selected = selectedTableId === table.id
+    return <button
+      type="button"
+      key={table.id}
+      className={`reservation-table ${shape} ${table.isOccupied ? 'occupied' : unavailable ? 'capacity' : 'available'} ${selected ? 'selected' : ''}`}
+      style={style}
+      disabled={unavailable}
+      aria-pressed={selected}
+      aria-label={`${table.name}, ${table.seats} puestos${table.isOccupied ? ', ocupada' : unavailable ? ', capacidad insuficiente' : ', disponible'}`}
+      onClick={() => setSelectedTableId(selected ? null : table.id)}
+    >
+      <strong>{table.name}</strong>
+      <small>{table.seats} puestos</small>
+      <i>{table.isOccupied ? 'Ocupada' : unavailable ? 'Sin cupo' : selected ? 'Seleccionada' : 'Disponible'}</i>
+    </button>
+  }
   async function submitReservation(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (reservationSubmitting.current) return
@@ -2547,16 +2594,28 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
       const result = await response.json().catch(() => null) as { error?: string; title?: string; errors?: Record<string, string[]> } | null
       if (!response.ok)
         throw new Error(result?.error || result?.title || Object.values(result?.errors || {}).flat().join(' ') || 'No se pudo enviar la solicitud de reserva.')
-      setMessage(selectedTableId
-        ? '¡Reserva confirmada! La mesa quedó reservada para tu horario.'
-        : '¡Reserva confirmada!')
+      setLastReservation({
+        name: (customerSession?.name ?? name).trim(),
+        at: reservationDateTime,
+        people: Number(reservationPartySize),
+        table: publicFloorPlan.tables.find(table => table.id === selectedTableId)?.name ?? null,
+        notes: reservationNotes.trim()
+      })
+      if (!customerSession) {
+        try {
+          if (rememberContact) localStorage.setItem(GUEST_CONTACT_KEY, JSON.stringify({ name: name.trim(), phone }))
+          else localStorage.removeItem(GUEST_CONTACT_KEY)
+        } catch { /* sin almacenamiento disponible */ }
+      }
       setReservationDateTime(localDateTimeInput(new Date(Date.now() + 60 * 60_000)))
       setReservationPartySize('2')
       setReservationNotes('')
       setSelectedTableId(null)
       if (!customerSession) {
-        setName('')
-        setPhone('')
+        if (!rememberContact) {
+          setName('')
+          setPhone('')
+        }
       } else {
         await loadCustomerReservations(customerSession.token)
       }
@@ -2601,6 +2660,11 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
         <div className="section-heading">
           <div><p className="eyebrow">ELIGE TU UBICACIÓN</p><h2>Plano de mesas</h2></div>
         </div>
+        <div className="availability-note" role="status">
+          <span aria-hidden="true">🕒</span>
+          <p>Disponibilidad para <strong>{availabilityLabel}</strong>.<span className="note-extra"> Una mesa ocupada o reservada lo está solo a esa hora.</span></p>
+          <button type="button" className="text-button" onClick={() => { const input = document.getElementById('reservation-datetime') as HTMLInputElement | null; input?.scrollIntoView({ behavior: 'smooth', block: 'center' }); input?.focus() }}>Cambiar fecha</button>
+        </div>
         {publicFloorPlan.objects.some(item => item.kind === 'room') && <div className="reservation-room-tabs" role="tablist" aria-label="Salones">
           {publicFloorPlan.objects.filter(item => item.kind === 'room').map(room =>
             <button type="button" role="tab" aria-selected={reservationRoomId === room.id} className={reservationRoomId === room.id ? 'active' : ''} key={room.id} onClick={() => setReservationRoomId(room.id)}>
@@ -2613,32 +2677,20 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
             {publicFloorPlan.objects.filter(item =>
               item.kind !== 'room' &&
               (item.roomId || publicFloorPlan.objects.find(room => room.kind === 'room')?.id) === reservationRoomId
-            ).map(item => <div
-              key={item.id}
-              className={`reservation-floor-object ${item.kind}`}
-              style={{ left: item.x, top: item.y, width: item.width, height: item.height }}
-              aria-hidden="true"
-            >{item.label && <span>{item.label}</span>}</div>)}
-            {publicFloorPlan.tables.filter(table =>
-              (table.roomId || publicFloorPlan.objects.find(room => room.kind === 'room')?.id) === reservationRoomId
-            ).map(table => {
-              const unavailable = table.isOccupied || table.seats < Number(reservationPartySize)
-              const selected = selectedTableId === table.id
-              return <button
-                type="button"
-                key={table.id}
-                className={`reservation-table ${table.shape} ${table.isOccupied ? 'occupied' : unavailable ? 'capacity' : 'available'} ${selected ? 'selected' : ''}`}
-                style={{ left: table.x ?? 42, top: table.y ?? 42 }}
-                disabled={unavailable}
-                aria-pressed={selected}
-                aria-label={`${table.name}, ${table.seats} puestos${table.isOccupied ? ', ocupada' : unavailable ? ', capacidad insuficiente' : ', disponible'}`}
-                onClick={() => setSelectedTableId(selected ? null : table.id)}
-              >
-                <strong>{table.name}</strong>
-                <small>{table.seats} puestos</small>
-                <i>{table.isOccupied ? 'Ocupada' : unavailable ? 'Sin cupo' : selected ? 'Seleccionada' : 'Disponible'}</i>
-              </button>
+            ).map(item => {
+              const linked = item.tableId ? publicFloorPlan.tables.find(table => table.id === item.tableId) : undefined
+              if (!linked) return <div
+                key={item.id}
+                className={`reservation-floor-object ${item.kind}`}
+                style={{ left: item.x, top: item.y, width: item.width, height: item.height }}
+                aria-hidden="true"
+              >{item.label && <span>{item.label}</span>}</div>
+              return renderReservationTable(linked, { left: item.x, top: item.y, width: item.width, height: item.height }, item.kind === 'circle' ? 'round' : 'square')
             })}
+            {publicFloorPlan.tables.filter(table =>
+              !publicFloorPlan.objects.some(item => item.tableId === table.id) &&
+              (table.roomId || publicFloorPlan.objects.find(room => room.kind === 'room')?.id) === reservationRoomId
+            ).map(table => renderReservationTable(table, { left: table.x ?? 42, top: table.y ?? 42 }, table.shape))}
           </div>
         </FitScale> : <div className="empty-state">No hay mesas visibles en el plano.</div>}
         <div className="floor-legend reservation-floor-legend">
@@ -2657,7 +2709,7 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
         </div>
         <div className="menu-grid">
           {items.map(item => <article className="customer-menu-card" key={item.id}>
-            <span className="item-emoji">{item.imageUrl ? <img src={item.imageUrl} alt={item.name} /> : '🍽️'}</span>
+            <span className="item-emoji"><DishImage url={item.imageUrl} name={item.name} /></span>
             <strong>{item.name}</strong>
             <p>{item.description || 'Preparado al momento.'}</p>
             <div><b>{money(item.price)}</b><button type="button" className="button primary" onClick={() => addToCart(item)}>Agregar</button></div>
@@ -2695,12 +2747,25 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
         <p className="secure-note">El pago no se procesa en línea; se coordina al recoger o recibir el pedido.</p>
       </form> : <form className="customer-cart customer-reservation-form" onSubmit={event => void submitReservation(event)}>
         <div className="cart-title"><div><p className="eyebrow">TU VISITA</p><h2>Solicitar reserva</h2></div></div>
+        {lastReservation && <div className="reservation-summary" role="status">
+          <div><span aria-hidden="true">✅</span><strong>¡Reserva confirmada!</strong></div>
+          <dl>
+            <dt>A nombre de</dt><dd>{lastReservation.name}</dd>
+            <dt>Cuándo</dt><dd>{new Date(lastReservation.at).toLocaleString('es', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</dd>
+            <dt>Personas</dt><dd>{lastReservation.people}</dd>
+            <dt>Mesa</dt><dd>{lastReservation.table ?? 'La asigna el restaurante'}</dd>
+            {lastReservation.notes && <><dt>Nota</dt><dd>{lastReservation.notes}</dd></>}
+          </dl>
+          <p>La mesa queda bloqueada desde una hora antes hasta una hora después. Si no puedes asistir, avisa al restaurante.</p>
+          <button type="button" className="text-button" onClick={() => setLastReservation(null)}>Hacer otra reserva</button>
+        </div>}
         <p className="muted">Enviaremos tu solicitud al restaurante. Espera su confirmación antes de ir.</p>
         {customerSession
           ? <div className="customer-profile-summary"><strong>Reserva para {customerSession.name}</strong><span>{customerSession.phone} · {customerSession.email}</span></div>
           : <><label>Nombre<input autoComplete="name" value={name} onChange={event => setName(event.target.value)} maxLength={120} required /></label>
-            <label>Teléfono<input type="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} maxLength={30} placeholder="+57 300 123 4567" required /></label></>}
-        <label>Fecha y hora<input type="datetime-local" value={reservationDateTime} min={localDateTimeInput(new Date(Date.now() + 30 * 60_000))} max={localDateTimeInput(new Date(Date.now() + 180 * 24 * 60 * 60_000))} onChange={event => setReservationDateTime(event.target.value)} required /></label>
+            <label>Teléfono<input type="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} maxLength={30} placeholder="+57 300 123 4567" required /></label>
+            <label className="remember-contact"><input type="checkbox" checked={rememberContact} onChange={event => setRememberContact(event.target.checked)} /> Recordar mis datos en este dispositivo</label></>}
+        <label>Fecha y hora<input id="reservation-datetime" type="datetime-local" value={reservationDateTime} min={localDateTimeInput(new Date(Date.now() + 30 * 60_000))} max={localDateTimeInput(new Date(Date.now() + 180 * 24 * 60 * 60_000))} onChange={event => setReservationDateTime(event.target.value)} required /></label>
         <label>Personas<input type="number" min="1" max="20" value={reservationPartySize} onChange={event => setReservationPartySize(event.target.value)} required /></label>
         {selectedTableId && <div className="reservation-selected-table">
           <span>Mesa seleccionada</span>
