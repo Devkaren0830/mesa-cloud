@@ -12,9 +12,9 @@
     "semantic_hash": "cec51f80ac04a995e9f4bd15188a2e12"
   },
   "backend/Restaurant.Api/Program.cs": {
-    "mtime": 1795035175.4767492,
-    "seen": 1795035213.211863,
-    "ast_hash": "3a7b474358281336d3f868ac280f4dfa",
+    "mtime": 1795053694.5252624,
+    "seen": 1795053769.8518562,
+    "ast_hash": "4e8699034d8e1c7594dcd4dbc3fc3f6a",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Restaurant.Api.csproj": {
@@ -100,6 +100,102 @@
     "mtime": 1792950451.8340118,
     "seen": 1795035213.2121913,
     "ast_hash": "675bd1ed6f210fc6c827acf7bc9c3599",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/001_initial_schema.sql": {
+    "mtime": 1792950182.903316,
+    "seen": 1795053644.894023,
+    "ast_hash": "012b4b367825269bb6225caa25ef66ce",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/002_tenant_isolation.sql": {
+    "mtime": 1793138685.6534925,
+    "seen": 1795053644.8940308,
+    "ast_hash": "1ca72ffd2991c97325f89c8b90dfb776",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/003_table_floor_plan.sql": {
+    "mtime": 1793157842.2926803,
+    "seen": 1795053644.8940368,
+    "ast_hash": "3a1f1c6f787393dcbc14cc948ad63dbc",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/004_floor_plan_objects.sql": {
+    "mtime": 1793158069.8556082,
+    "seen": 1795053644.8940415,
+    "ast_hash": "329b2f890110550a66da898eab8865e8",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/005_table_rooms.sql": {
+    "mtime": 1793158274.817523,
+    "seen": 1795053644.8940463,
+    "ast_hash": "7f90e2114b8824910640438fe522b3b3",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/006_table_floor_visibility.sql": {
+    "mtime": 1793988770.2832131,
+    "seen": 1795053644.8940587,
+    "ast_hash": "823b60972c27149199326d7cee3737f7",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/007_customer_orders.sql": {
+    "mtime": 1794407029.5631182,
+    "seen": 1795053644.8940635,
+    "ast_hash": "04a8c99cd7848475381c45b145420a41",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/008_customer_accounts.sql": {
+    "mtime": 1794433658.7586427,
+    "seen": 1795053644.8940675,
+    "ast_hash": "25a12676a2e1e66e6a930c3d170e7b2c",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/009_global_customer_accounts.sql": {
+    "mtime": 1794435470.3133183,
+    "seen": 1795053644.8940723,
+    "ast_hash": "0e14da4c55f753287631c227ef51c839",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/010_customer_reservations.sql": {
+    "mtime": 1794886779.4708338,
+    "seen": 1795053644.8940773,
+    "ast_hash": "e0c086ef3c94712d7a9d7440a92ae9d8",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/011_public_order_idempotency.sql": {
+    "mtime": 1794887105.3176816,
+    "seen": 1795053644.8940816,
+    "ast_hash": "ce707186b479cf8283297bead1532e0e",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/012_customer_dine_in_orders.sql": {
+    "mtime": 1794941241.0576856,
+    "seen": 1795053644.8940861,
+    "ast_hash": "7ed3fdb56c1b12dea911e992c2ced294",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/013_reservation_table_selection.sql": {
+    "mtime": 1794951037.9483619,
+    "seen": 1795053644.8940907,
+    "ast_hash": "d61d2b9ad5e944c415d5447c1cbec3f0",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/014_manual_table_occupancy.sql": {
+    "mtime": 1794988102.7455375,
+    "seen": 1795053644.8940976,
+    "ast_hash": "0a447488e5d5444bc3b7d592748452d1",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/015_staff_reservations.sql": {
+    "mtime": 1795030826.3443193,
+    "seen": 1795053644.894103,
+    "ast_hash": "484106e52a96066b723712baa8cbefd6",
+    "semantic_hash": ""
+  },
+  "scripts/isolation-check.mjs": {
+    "mtime": 1795053679.8847103,
+    "seen": 1795053769.8519135,
+    "ast_hash": "b06e92d957c793b7a54be2f10a91449d",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

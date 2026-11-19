@@ -1418,7 +1418,8 @@ api.MapPost("/menu/items", async (MenuItemRequest request, ClaimsPrincipal princ
     await using var transaction = await connection.BeginTransactionAsync();
     await using var command = new NpgsqlCommand("""
         INSERT INTO menu_items (id, category_id, name, description, price, image_url, is_available)
-        VALUES (@id, @category, @name, @description, @price, @image, @available)
+        SELECT @id, c.id, @name, @description, @price, @image, @available
+        FROM menu_categories c WHERE c.id = @category
         """, connection, transaction);
     command.Parameters.AddWithValue("id", id);
     command.Parameters.AddWithValue("category", request.CategoryId);
@@ -1429,7 +1430,9 @@ api.MapPost("/menu/items", async (MenuItemRequest request, ClaimsPrincipal princ
     command.Parameters.AddWithValue("available", request.IsAvailable);
     try
     {
-        await command.ExecuteNonQueryAsync();
+        // La llave foránea ignora RLS: el SELECT sobre menu_categories garantiza que la categoría sea de este restaurante.
+        if (await command.ExecuteNonQueryAsync() == 0)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["categoryId"] = ["The selected category does not exist."] });
         await Audit.WriteAsync(connection, transaction, actorId, "menu.item_created", "menu_item", id);
         await transaction.CommitAsync();
         await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("MenuChanged");
@@ -1449,7 +1452,8 @@ api.MapPut("/menu/items/{id:guid}", async (Guid id, MenuItemRequest request, Cla
     await using var transaction = await connection.BeginTransactionAsync();
     await using var command = new NpgsqlCommand("""
         UPDATE menu_items SET category_id = @category, name = @name, description = @description,
-            price = @price, image_url = @image, is_available = @available WHERE id = @id
+            price = @price, image_url = @image, is_available = @available
+        WHERE id = @id AND EXISTS (SELECT 1 FROM menu_categories c WHERE c.id = @category)
         """, connection, transaction);
     command.Parameters.AddWithValue("id", id);
     command.Parameters.AddWithValue("category", request.CategoryId);
