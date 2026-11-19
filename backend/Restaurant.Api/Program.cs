@@ -74,6 +74,7 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("KitchenUpdate", policy => policy.RequireRole("Administrator", "Kitchen"));
     options.AddPolicy("KitchenDisplay", policy => policy.RequireRole("Administrator", "Kitchen", "Manager"));
     options.AddPolicy("Orders", policy => policy.RequireRole("Administrator", "Cashier", "Kitchen", "Manager"));
+    options.AddPolicy("Reservations", policy => policy.RequireRole("Administrator", "Manager", "Cashier"));
     options.AddPolicy("CustomerOnly", policy => policy.RequireRole("Customer"));
     options.AddPolicy("Management", policy => policy.RequireRole("Administrator", "Manager"));
     options.AddPolicy("AdministratorOnly", policy => policy.RequireRole("Administrator"));
@@ -237,7 +238,7 @@ app.MapPost("/api/auth/change-password", async (ChangePasswordRequest request, C
     await Audit.WriteAsync(connection, transaction, userId, "user.password_changed", "user", userId);
     await transaction.CommitAsync();
     return Results.NoContent();
-}).RequireAuthorization();
+}).RequireAuthorization("Orders");
 
 var publicApi = app.MapGroup("/api/public").AllowAnonymous();
 
@@ -776,7 +777,7 @@ api.MapGet("/tables/{id:guid}/reservations", async (Guid id, ClaimsPrincipal pri
             reader.GetFieldValue<DateTimeOffset>(8),
             reader.GetGuid(9), reader.GetString(10), null, reader.GetString(11)));
     return Results.Ok(reservations);
-}).RequireAuthorization("Orders");
+}).RequireAuthorization("Reservations");
 
 api.MapPost("/tables/{id:guid}/reservations", async (
     Guid id,
@@ -836,7 +837,7 @@ api.MapPost("/tables/{id:guid}/reservations", async (
     return Results.Created($"/api/tables/{id}/reservations/{reservationId}", new CustomerReservationResponse(
         reservationId, Guid.Parse(principal.FindFirstValue("restaurant_id")!), null, name, phone, requestedAt,
         request.PartySize, notes, "Confirmed", createdAt, id, null, null, "Staff"));
-}).RequireAuthorization("Orders");
+}).RequireAuthorization("Reservations");
 
 api.MapPost("/reservations/{id:guid}/cancel", async (
     Guid id,
@@ -854,7 +855,7 @@ api.MapPost("/reservations/{id:guid}/cancel", async (
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("ReservationsChanged");
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
     return Results.NoContent();
-}).RequireAuthorization("Orders");
+}).RequireAuthorization("Reservations");
 
 api.MapGet("/customer/orders", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
@@ -1373,7 +1374,7 @@ api.MapGet("/menu", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
         }
     }
     return Results.Ok(categories.Values);
-}).RequireAuthorization();
+}).RequireAuthorization("Orders");
 
 api.MapPost("/menu/categories", async (CategoryRequest request, ClaimsPrincipal principal, NpgsqlDataSource db, IHubContext<RestaurantUpdatesHub> updates) =>
 {
@@ -1521,7 +1522,7 @@ api.MapGet("/tables", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
             reader.GetBoolean(11),
             reader.GetBoolean(12)));
     return Results.Ok(tables);
-}).RequireAuthorization();
+}).RequireAuthorization("Orders");
 
 api.MapPut("/tables/{id:guid}/occupancy", async (
     Guid id,

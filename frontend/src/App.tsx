@@ -664,7 +664,7 @@ function App() {
         </div> : <div className="empty-state">Cargando el informe de hoy…</div>}
       </section>}
 
-      {page === 'tables' && <TablesPage user={user} tables={tables} reservationsTick={reservationsTick} canEdit={isAdmin} canManage={canManage} onRefresh={() => void loadMenuAndTables(user.token)} onError={setError} />}
+      {page === 'tables' && <TablesPage user={user} tables={tables} reservationsTick={reservationsTick} canEdit={isAdmin} canManage={canManage} canReserve={user.role !== 'Kitchen'} canOccupy={canPos} onRefresh={() => void loadMenuAndTables(user.token)} onError={setError} />}
       {page === 'menu' && isAdmin && <MenuPanel user={user} categories={categories} onRefresh={() => void loadMenuAndTables(user.token)} onError={setError} />}
       {page === 'setup' && isAdmin && <SetupPanel user={user} onError={setError} />}
       {page === 'customers' && canManage && <CustomersPanel user={user} onError={setError} />}
@@ -772,12 +772,14 @@ const reservationStatusLabels: Record<CustomerReservation['status'], string> = {
 }
 const RESERVATION_BLOCK_MS = 60 * 60_000
 
-function TablesPage({ user, tables, reservationsTick, canEdit, canManage, onRefresh, onError }: {
+function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canReserve, canOccupy, onRefresh, onError }: {
   user: User
   tables: DiningTable[]
   reservationsTick: number
   canEdit: boolean
   canManage: boolean
+  canReserve: boolean
+  canOccupy: boolean
   onRefresh: () => void
   onError: (message: string) => void
 }) {
@@ -832,9 +834,9 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, onRefr
   }, [user.token, onError])
 
   useEffect(() => {
-    if (selectedId) void loadHistory(selectedId)
+    if (selectedId && canReserve) void loadHistory(selectedId)
     else setHistory([])
-  }, [selectedId, reservationsTick, loadHistory])
+  }, [selectedId, reservationsTick, loadHistory, canReserve])
 
   const upcoming = history
     .filter(item => (item.status === 'Confirmed' || item.status === 'Pending') && new Date(item.requestedAt).getTime() + RESERVATION_BLOCK_MS >= clock)
@@ -1010,7 +1012,7 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, onRefr
       </div>
 
       <aside className="table-detail" aria-live="polite" ref={detailRef}>
-        {!selected ? <div className="table-detail-empty"><strong>Elige una mesa</strong><p className="muted">Haz clic en una mesa del plano para ver su estado, su historial de reservas y reservarla.</p></div> : <>
+        {!selected ? <div className="table-detail-empty"><strong>Elige una mesa</strong><p className="muted">Haz clic en una mesa del plano para ver su estado{canReserve ? ', su historial de reservas y reservarla' : ''}.</p></div> : <>
           <div className="table-detail-head">
             <div><p className="eyebrow">MESA</p><h3>{selected.name}</h3><span className="muted">{selected.seats} puestos</span></div>
             <span className={`table-state ${stateClass(selected) || 'available'}`}>{selected.hasActiveOrder ? 'Pedido activo' : stateLabel(selected)}</span>
@@ -1018,10 +1020,10 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, onRefr
           {nextReservation && <p className="muted">Próxima reserva: <strong>{new Date(nextReservation.requestedAt).toLocaleString('es')}</strong> · {nextReservation.name}</p>}
           {success && <div className="alert success" role="status">{success}</div>}
           <div className="table-detail-actions">
-            <button type="button" className="button primary" disabled={busy || !selected.isActive} onClick={() => openForm(selected)}>Reservar esta mesa</button>
-            <button type="button" className="button secondary" disabled={busy || selected.hasActiveOrder} onClick={() => void toggleOccupancy(selected)}>{selected.hasActiveOrder ? 'Pedido activo' : selected.isOccupied ? 'Marcar disponible' : 'Marcar ocupada'}</button>
+            {canReserve && <button type="button" className="button primary" disabled={busy || !selected.isActive} onClick={() => openForm(selected)}>Reservar esta mesa</button>}
+            {canOccupy && <button type="button" className="button secondary" disabled={busy || selected.hasActiveOrder} onClick={() => void toggleOccupancy(selected)}>{selected.hasActiveOrder ? 'Pedido activo' : selected.isOccupied ? 'Marcar disponible' : 'Marcar ocupada'}</button>}
           </div>
-          {showForm && <form className="table-reservation-form" onSubmit={event => void submitReservation(event)}>
+          {canReserve && showForm && <form className="table-reservation-form" onSubmit={event => void submitReservation(event)}>
             <label>Nombre<input value={guestName} maxLength={120} onChange={event => setGuestName(event.target.value)} required autoFocus /></label>
             <label>Teléfono<input type="tel" value={guestPhone} onChange={event => setGuestPhone(event.target.value)} required /></label>
             <label>Fecha y hora<input type="datetime-local" value={reservationAt} min={localDateTimeInput(new Date())} max={localDateTimeInput(new Date(Date.now() + 180 * 24 * 60 * 60_000))} onChange={event => setReservationAt(event.target.value)} required /></label>
@@ -1033,10 +1035,12 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, onRefr
               <button type="button" className="button secondary" disabled={busy} onClick={() => setShowForm(false)}>Cancelar</button>
             </div>
           </form>}
+          {canReserve && <>
           <h4>Próximas reservas</h4>
           {historyLoading && history.length === 0 ? <p className="muted">Cargando…</p> : upcoming.length === 0 ? <p className="muted">No hay reservas próximas.</p> : <div className="table-reservation-list">{upcoming.map(item => reservationRow(item, true))}</div>}
           <h4>Historial</h4>
           {past.length === 0 ? <p className="muted">Todavía no hay reservas pasadas ni canceladas.</p> : <div className="table-reservation-list">{past.map(item => reservationRow(item, false))}</div>}
+          </>}
         </>}
       </aside>
     </div>

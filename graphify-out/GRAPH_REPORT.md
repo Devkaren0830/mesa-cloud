@@ -1,24 +1,24 @@
 # Graph Report - Restaurante  (2026-11-18)
 
 ## Corpus Check
-- 29 files · ~34,937 words
+- 30 files · ~35,660 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 5 file(s) not represented in the graph (top: .example 2, (none) 2, .css 1)
 
 ## Summary
-- 442 nodes · 739 edges · 46 communities (21 shown, 25 thin omitted)
+- 451 nodes · 748 edges · 39 communities (21 shown, 18 thin omitted)
 - Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 2 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `729a46e8`
+- Built from commit: `e5599f6d`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - App.tsx
 - CoreRulesTests
-- FloorPlanPanel
+- translateError
 - Guid
 - OrderType
 - frontend/package.json
@@ -33,7 +33,7 @@
 - UserRole
 - TableLayoutRequest
 - DailyReport
-- translateError
+- List
 - CustomerPortal
 - CreateUserRequest
 - CustomerLoginRequest
@@ -41,26 +41,19 @@
 - CustomerRegisterRequest
 - CustomerReservationStatusRequest
 - isolation-check.mjs
-- App
+- money
 - DirectoryVisibilityResponse
 - LoginRequest
-- LoginResponse
 - CategoryRequest
-- MenuItemRequest
 - ChangePasswordRequest
 - RegisterRequest
 - RestoreTableRequest
 - TableOccupancyRequest
 - TableRequest
-- CustomerLoginResponse
 - dev-api.mjs
-- AuthToken.CreateToken
 - TableReservationCheck
 - CustomerRestaurantResponse
 - DirectoryVisibilityRequest
-- MarkFloorShapeAsTableRequest
-- PublicRestaurantResponse
-- StaffReservationRequest
 - TableResponse
 
 ## God Nodes (most connected - your core abstractions)
@@ -77,20 +70,20 @@
 
 ## Surprising Connections (you probably didn't know these)
 - `CategoryResponse` --references--> `Guid`  [EXTRACTED]
+  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 17_
+- `CreateOrderLineRequest` --references--> `Guid`  [EXTRACTED]
   backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 4_
 - `CustomerLoginResponse` --references--> `Guid`  [EXTRACTED]
-  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 36_
+  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 7_
 - `CustomerRestaurantResponse` --references--> `Guid`  [EXTRACTED]
   backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 40_
-- `LoginResponse` --references--> `Guid`  [EXTRACTED]
-  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 28_
-- `MarkFloorShapeAsTableRequest` --references--> `Guid`  [EXTRACTED]
-  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 42_
+- `RestoreTableRequest` --references--> `Guid`  [EXTRACTED]
+  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 33_
 
 ## Import Cycles
 - None detected.
 
-## Communities (46 total, 25 thin omitted)
+## Communities (39 total, 18 thin omitted)
 
 ### Community 0 - "App.tsx"
 Cohesion: 0.06
@@ -100,17 +93,17 @@ Nodes (31): activityLabels, CartLine, Category, Customer, CustomerReservation, C
 Cohesion: 0.08
 Nodes (9): AccountIdentity, CustomerAccountRules, CustomerContactRules, FloorPlanPlacementRules, OrderPricing, PasswordHash, PricingResult, StaffReservationRules (+1 more)
 
-### Community 2 - "FloorPlanPanel"
-Cohesion: 0.17
-Nodes (15): boundsOverlap(), canFitChairs(), FloorPlanPanel(), arrangeTables(), cancelPendingFigure(), convertSelectedFigureToTable(), deleteSelectedObject(), finishDrawing() (+7 more)
+### Community 2 - "translateError"
+Cohesion: 0.08
+Nodes (45): AccountPanel(), changePassword(), api(), App(), authenticate(), checkout(), checkoutCustomerOrder(), loadReport() (+37 more)
 
 ### Community 3 - "Guid"
-Cohesion: 0.14
-Nodes (9): CustomerReservationRequest, CustomerReservationResponse, CustomerResponse, MutableOrderResponse, Items, OrderLineResponse, OrderResponse, PublicOrderIdempotency (+1 more)
+Cohesion: 0.11
+Nodes (11): AuthToken, CustomerReservationRequest, CustomerReservationResponse, CustomerResponse, MutableOrderResponse, Items, OrderLineResponse, OrderResponse (+3 more)
 
 ### Community 4 - "OrderType"
-Cohesion: 0.08
-Nodes (19): CategoryResponse, CreateOrderLineRequest, CreateOrderRequest, CustomerCreateOrderRequest, DiscountType, Fixed, Percent, FloorPlanDocument (+11 more)
+Cohesion: 0.14
+Nodes (12): CreateOrderLineRequest, CreateOrderRequest, CustomerCreateOrderRequest, DiscountType, Fixed, Percent, OrderType, Delivery (+4 more)
 
 ### Community 5 - "frontend/package.json"
 Cohesion: 0.09
@@ -121,8 +114,8 @@ Cohesion: 0.10
 Nodes (20): compilerOptions, allowImportingTsExtensions, isolatedModules, jsx, lib, module, moduleDetection, moduleResolution (+12 more)
 
 ### Community 7 - "Program.cs"
-Cohesion: 0.11
-Nodes (4): Audit, Database, Program, ReservationTables
+Cohesion: 0.07
+Nodes (9): Audit, CustomerLoginResponse, Database, LoginResponse, MarkFloorShapeAsTableRequest, MenuItemRequest, Program, PublicRestaurantResponse (+1 more)
 
 ### Community 8 - "db"
 Cohesion: 0.12
@@ -152,21 +145,21 @@ Nodes (4): CheckoutRequest, PaymentMethod, Card, Cash
 Cohesion: 0.40
 Nodes (5): UserRole, Administrator, Cashier, Kitchen, Manager
 
-### Community 17 - "translateError"
-Cohesion: 0.24
-Nodes (18): changePassword(), api(), checkoutCustomerOrder(), addTable(), restoreTable(), toggleTableOccupancy(), submit(), updateMenuItem() (+10 more)
+### Community 17 - "List"
+Cohesion: 0.15
+Nodes (7): CategoryResponse, FloorPlanDocument, FloorPlanObject, MenuItemResponse, PublicFloorPlanResponse, PublicMenuResponse, PublicTableResponse
 
 ### Community 18 - "CustomerPortal"
-Cohesion: 0.16
-Nodes (8): chairPositions(), CustomerPortal(), submitReservation(), DishImage(), FitScale(), localDateTimeInput(), TablesPage(), openForm()
+Cohesion: 0.22
+Nodes (6): CustomerPortal(), submitReservation(), DishImage(), FitScale(), localDateTimeInput(), openForm()
 
 ### Community 24 - "isolation-check.mjs"
-Cohesion: 0.21
-Nodes (9): aIds, aTable, call(), check(), denied(), failures, register(), run (+1 more)
+Cohesion: 0.11
+Nodes (16): aIds, aTable, call(), check(), denied(), failures, register(), run (+8 more)
 
-### Community 25 - "App"
-Cohesion: 0.17
-Nodes (13): AccountPanel(), App(), authenticate(), checkout(), loadReport(), recordPayment(), retryPayment(), updateStatus() (+5 more)
+### Community 25 - "money"
+Cohesion: 0.67
+Nodes (3): CustomersPanel(), money(), toCents()
 
 ### Community 37 - "dev-api.mjs"
 Cohesion: 0.24
@@ -178,23 +171,23 @@ Nodes (5): TableReservationCheck, Busy, NotFound, Ok, OverCapacity
 
 ## Knowledge Gaps
 - **32 isolated node(s):** `Ok`, `NotFound`, `OverCapacity`, `Busy`, `Items` (+27 more)
-  These have ≤1 connection - possible missing edges. (Counts symbols only; 196 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **25 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges. (Counts symbols only; 203 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **18 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `FloorPlanPanel()` connect `FloorPlanPanel` to `App.tsx`, `translateError`, `CustomerPortal`?**
-  _High betweenness centrality (0.018) - this node is a cross-community bridge._
+- **Why does `FloorPlanPanel()` connect `translateError` to `App.tsx`, `CustomerPortal`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **What connects `Ok`, `NotFound`, `OverCapacity` to the rest of the system?**
   _32 weakly-connected nodes found - possible missing edges._
 - **Should `App.tsx` be split into smaller, more focused modules?**
   _Cohesion score 0.0625 - nodes in this community are weakly interconnected._
 - **Why does `CustomerAccountRules` connect `CoreRulesTests` to `Program.cs`?**
-  _High betweenness centrality (0.015) - this node is a cross-community bridge._
+  _High betweenness centrality (0.014) - this node is a cross-community bridge._
 - **Should `CoreRulesTests` be split into smaller, more focused modules?**
   _Cohesion score 0.08139534883720931 - nodes in this community are weakly interconnected._
 - **Why does `react` connect `frontend/package.json` to `App.tsx`, `AppRoot`?**
-  _High betweenness centrality (0.015) - this node is a cross-community bridge._
-- **Should `Guid` be split into smaller, more focused modules?**
-  _Cohesion score 0.14264264264264265 - nodes in this community are weakly interconnected._
+  _High betweenness centrality (0.014) - this node is a cross-community bridge._
+- **Should `translateError` be split into smaller, more focused modules?**
+  _Cohesion score 0.07894736842105263 - nodes in this community are weakly interconnected._

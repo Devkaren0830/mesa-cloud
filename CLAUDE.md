@@ -21,6 +21,7 @@ npm run test:api            # dotnet test del backend
 - Build del backend: `dotnet build backend/Restaurant.Api/Restaurant.Api.csproj`
 - Solo la PWA: `cd frontend && npm run dev` (puerto 5175 fijo con `strictPort`).
 - `docker-compose.yml` solo levanta un Postgres 17 (usuario `restaurant`), pero el README y `.env.example` esperan el rol `mesa_app`.
+- Con la API en marcha: `node scripts/isolation-check.mjs` (un restaurante no ve ni toca datos de otro) y `node scripts/roles-check.mjs` (matriz de permisos por rol, incluida la cuenta de cliente). Crean restaurantes `ZZ …` de prueba y el registro permite 3 por hora y por IP (reinicia la API para reiniciar el límite); bórralos después.
 - No hay linter ni tests de frontend configurados; la validación del frontend es `tsc -b` vía `npm run build`.
 
 ## Arquitectura
