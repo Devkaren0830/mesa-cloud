@@ -9,7 +9,7 @@ const localDateTimeInput = (date: Date) => new Date(date.getTime() - date.getTim
 type Role = 'Administrator' | 'Cashier' | 'Kitchen' | 'Manager' | 'Staff'
 type OrderType = 'DineIn' | 'Takeaway' | 'Delivery' | 'QuickSale'
 type Status = 'Pending' | 'Preparing' | 'Ready' | 'Served' | 'Completed' | 'Cancelled'
-type User = { token: string; username: string; role: Role; restaurantName: string; restaurantId: string; roleName?: string; permissions?: string[] }
+type User = { token: string; username: string; role: Role; restaurantName: string; restaurantId: string; roleName?: string; permissions?: string[]; isPreview?: boolean }
 type RoleRecord = { id: string; name: string; systemKey: 'Administrator' | 'Manager' | 'Cashier' | 'Kitchen' | null; permissions: string[]; members: number }
 type StaffMember = { id: string; username: string; role: string; roleId: string | null; roleName: string; createdAt: string }
 type MenuItem = { id: string; name: string; description: string; price: number; imageUrl: string | null; isAvailable: boolean }
@@ -485,7 +485,27 @@ function App() {
     }
   }
 
+  // "Ver como este rol": el administrador guarda su sesión, entra con un token de 1 hora con los permisos de ese rol y puede volver.
+  function startPreview(session: User) {
+    if (user) sessionStorage.setItem('mesa-session-admin', JSON.stringify(user))
+    const preview = { ...session, isPreview: true }
+    sessionStorage.setItem('mesa-session', JSON.stringify(preview))
+    setUser(preview)
+    setError('')
+    setPage(homePageFor(preview))
+  }
+  function exitPreview() {
+    let original: User | null = null
+    try { original = JSON.parse(sessionStorage.getItem('mesa-session-admin') || 'null') as User | null } catch { original = null }
+    sessionStorage.removeItem('mesa-session-admin')
+    if (!original?.token) { signOut(); return }
+    sessionStorage.setItem('mesa-session', JSON.stringify(original))
+    setUser(original)
+    setError('')
+    setPage('setup')
+  }
   function signOut() {
+    sessionStorage.removeItem('mesa-session-admin')
     sessionStorage.removeItem('mesa-session')
     setUser(null)
     setCategories([])
@@ -658,6 +678,10 @@ function App() {
     </aside>
 
     <main className="main-content">
+      {user.isPreview && <div className="preview-banner" role="status">
+        <span><strong>Vista previa:</strong> estás usando la aplicación como «{roleDisplayName(user)}». Lo que hagas aquí es real.</span>
+        <button type="button" className="button secondary" onClick={exitPreview}>Volver a administrador</button>
+      </div>}
       <header className="topbar">
         <div><p className="eyebrow">OPERACIÓN DEL RESTAURANTE</p><h1>{page === 'pos' ? 'Punto de venta' : page === 'tables' ? 'Mesas' : page === 'menu' ? 'Menú' : page === 'kitchen' ? 'Pantalla de cocina' : page === 'reports' ? 'Informe diario' : page === 'customers' ? 'Clientes' : page === 'setup' ? 'Configuración del restaurante' : 'Mi cuenta'}</h1></div>
         <div className="topbar-status"><span className="live-dot" /> Espacio activo <span className="date-label">{new Date().toLocaleDateString('es', { weekday: 'short', month: 'short', day: 'numeric' })}</span></div>
@@ -748,7 +772,7 @@ function App() {
 
       {page === 'tables' && <TablesPage user={user} tables={tables} reservationsTick={reservationsTick} canEdit={userCan(user, 'floorplan.edit')} canManage={userCan(user, 'reservations.manage')} canReserve={userCan(user, 'reservations.table')} canOccupy={userCan(user, 'tables.occupy')} onRefresh={() => void loadMenuAndTables(user.token)} onError={setError} />}
       {page === 'menu' && canMenu && <MenuPanel user={user} categories={categories} onRefresh={() => void loadMenuAndTables(user.token)} onError={setError} />}
-      {page === 'setup' && isAdmin && <SetupPanel user={user} onError={setError} />}
+      {page === 'setup' && isAdmin && <SetupPanel user={user} onError={setError} onPreview={startPreview} />}
       {page === 'customers' && canCustomers && <CustomersPanel user={user} onError={setError} />}
       {page === 'account' && <AccountPanel user={user} onError={setError} onChanged={signOut} />}
     </main>
@@ -2231,9 +2255,10 @@ function ReservationsPanel({ user, reservationsTick, onError }: {
   )
 }
 
-function SetupPanel({ user, onError }: {
+function SetupPanel({ user, onError, onPreview }: {
   user: User
   onError: (message: string) => void
+  onPreview: (session: User) => void
 }) {
   const [tab, setTab] = useState<'restaurant' | 'team' | 'roles'>('restaurant')
   const [success, setSuccess] = useState('')
@@ -2328,7 +2353,7 @@ function SetupPanel({ user, onError }: {
       <label><input type="checkbox" checked={directoryListed} disabled={directoryBusy} onChange={event => void updateDirectoryVisibility(event.target.checked)} /> Mostrar mi restaurante en el directorio público</label>
     </div>
     </>}
-    {tab === 'roles' && <RolesPanel user={user} roles={roles} reload={loadRoles} onError={onError} onSaved={setSuccess} onMembersChanged={async () => setStaff(await api<StaffMember[]>('/users', user.token))} />}
+    {tab === 'roles' && <RolesPanel user={user} roles={roles} reload={loadRoles} onPreview={onPreview} onError={onError} onSaved={setSuccess} onMembersChanged={async () => setStaff(await api<StaffMember[]>('/users', user.token))} />}
     {tab === 'team' && <>
     <div className="setup-grid menu-grid-two">
       <form className="setup-card" onSubmit={event => void submit(event, '/users', { username: staffName, password: staffPassword, roleId: staffRoleId }, () => { setStaffName(''); setStaffPassword('') })}>
@@ -2362,10 +2387,11 @@ function SetupPanel({ user, onError }: {
 }
 
 
-function RolesPanel({ user, roles, reload, onError, onSaved, onMembersChanged }: {
+function RolesPanel({ user, roles, reload, onPreview, onError, onSaved, onMembersChanged }: {
   user: User
   roles: RoleRecord[]
   reload: () => Promise<void>
+  onPreview: (session: User) => void
   onError: (message: string) => void
   onSaved: (message: string) => void
   onMembersChanged: () => Promise<void>
@@ -2434,6 +2460,17 @@ function RolesPanel({ user, roles, reload, onError, onSaved, onMembersChanged }:
     await onMembersChanged()
   }, 'Rol eliminado.')
 
+  async function previewRole() {
+    if (!selected) return
+    setBusy(true)
+    onError('')
+    try {
+      onPreview(await api<User>(`/roles/${selected.id}/preview`, user.token, { method: 'POST' }))
+    } catch (reason) {
+      onError(reason instanceof Error ? translateError(reason.message) : 'No se pudo abrir la vista previa.')
+      setBusy(false)
+    }
+  }
   const title = creating ? 'Nuevo rol' : selected ? (selected.systemKey ? roleLabels[selected.systemKey] : selected.name) : 'Roles'
   return <div className="roles-layout">
     <div className="setup-card roles-list">
@@ -2456,6 +2493,10 @@ function RolesPanel({ user, roles, reload, onError, onSaved, onMembersChanged }:
           <span><strong>{item.label}</strong>{item.hint && <small>{item.hint}</small>}</span>
         </label>)}
       </fieldset>)}
+      {selected && !creating && !locked && <div className="role-preview">
+        <div><strong>Pruébalo</strong><small>Abre la aplicación con los permisos de este rol, sin crear una cuenta. Podrás volver a tu sesión de administrador cuando quieras.</small></div>
+        <button type="button" className="button secondary" disabled={busy || dirty} title={dirty ? 'Guarda primero los cambios' : undefined} onClick={() => void previewRole()}>Ver como este rol</button>
+      </div>}
       {!locked && <div className="role-actions">
         <button type="submit" className="button primary" disabled={busy || (!creating && !dirty) || (creating && !name.trim())}>{creating ? 'Crear rol' : 'Guardar permisos'}</button>
         {selected && !creating && selected.systemKey && <button type="button" className="button secondary" disabled={busy} onClick={() => setPermissions(DEFAULT_PERMISSIONS[selected.systemKey!])}>Restaurar valores de partida</button>}

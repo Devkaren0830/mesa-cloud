@@ -232,8 +232,9 @@ app.MapPost("/api/auth/login", async (LoginRequest request, NpgsqlDataSource db,
 app.MapGet("/api/auth/me", async (ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
     var userId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    Guid? previewRoleId = Guid.TryParse(principal.FindFirstValue("preview_role_id"), out var preview) ? preview : null;
     await using var connection = await TenantDatabase.OpenAsync(db, principal);
-    var access = await UserAccess.LoadAsync(connection, userId);
+    var access = await UserAccess.LoadAsync(connection, userId, previewRoleId);
     return access is null
         ? Results.Unauthorized()
         : Results.Ok(new CurrentAccessResponse(access.Role, access.RoleName, access.Permissions));
@@ -1421,6 +1422,20 @@ api.MapPut("/roles/{id:guid}", async (Guid id, RoleRequest request, ClaimsPrinci
     return Results.NoContent();
 }).RequireAuthorization("AdministratorOnly");
 
+api.MapPost("/roles/{id:guid}/preview", async (Guid id, ClaimsPrincipal principal, NpgsqlDataSource db, IConfiguration config) =>
+{
+    var userId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    var username = principal.FindFirstValue(JwtRegisteredClaimNames.UniqueName)!;
+    var restaurantId = Guid.Parse(principal.FindFirstValue("restaurant_id")!);
+    await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    var access = await UserAccess.LoadAsync(connection, userId, id);
+    if (access is null) return Results.NotFound();
+    await using var nameCommand = new NpgsqlCommand("SELECT name FROM restaurants", connection);
+    var restaurantName = (string)(await nameCommand.ExecuteScalarAsync())!;
+    var token = AuthToken.CreatePreview(userId, username, access.Role, restaurantId, id, config["Jwt:Key"]!);
+    return Results.Ok(new LoginResponse(token, username, access.Role, restaurantName, restaurantId, access.RoleName, access.Permissions, true));
+}).RequireAuthorization("AdministratorOnly");
+
 api.MapDelete("/roles/{id:guid}", async (Guid id, ClaimsPrincipal principal, NpgsqlDataSource db) =>
 {
     var actorId = Guid.Parse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
@@ -2535,6 +2550,19 @@ static class AuthToken
             signingKey);
     }
 
+    /// <summary>Token de 1 hora del propio administrador con los permisos de otro rol, para probar la aplicación como ese rol.</summary>
+    public static string CreatePreview(Guid userId, string username, string role, Guid restaurantId, Guid previewRoleId, string signingKey) =>
+        CreateToken(
+            [
+                new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()),
+                new Claim(JwtRegisteredClaimNames.UniqueName, username),
+                new Claim("role", role),
+                new Claim("restaurant_id", restaurantId.ToString()),
+                new Claim("preview_role_id", previewRoleId.ToString())
+            ],
+            signingKey,
+            TimeSpan.FromHours(1));
+
     public static string CreateCustomer(Guid customerIdentityId, string email, string signingKey) =>
         CreateToken(
             [
@@ -2544,14 +2572,14 @@ static class AuthToken
             ],
             signingKey);
 
-    private static string CreateToken(IEnumerable<Claim> claims, string signingKey)
+    private static string CreateToken(IEnumerable<Claim> claims, string signingKey, TimeSpan? lifetime = null)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey));
         var token = new JwtSecurityToken(
             issuer: "mesa-cloud",
             audience: "mesa-cloud-pwa",
             claims: claims,
-            expires: DateTime.UtcNow.AddHours(8),
+            expires: DateTime.UtcNow.Add(lifetime ?? TimeSpan.FromHours(8)),
             signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
@@ -2707,8 +2735,23 @@ public static class Permissions
 
 public sealed record UserAccess(string Role, string RoleName, Guid? RoleId, string[] Permissions)
 {
-    public static async Task<UserAccess?> LoadAsync(NpgsqlConnection connection, Guid userId)
+    public static async Task<UserAccess?> LoadAsync(NpgsqlConnection connection, Guid userId, Guid? previewRoleId = null)
     {
+        if (previewRoleId is not null)
+        {
+            // Vista previa: solo la puede tener alguien que siga siendo Administrador, y nunca con el rol Administrador.
+            await using var preview = new NpgsqlCommand("""
+                SELECT r.system_key, r.name, r.permissions FROM roles r
+                WHERE r.id = @role AND r.system_key IS DISTINCT FROM 'Administrator'
+                  AND EXISTS (SELECT 1 FROM app_users u WHERE u.id = @user AND u.role = 'Administrator')
+                """, connection);
+            preview.Parameters.AddWithValue("role", previewRoleId.Value);
+            preview.Parameters.AddWithValue("user", userId);
+            await using var previewReader = await preview.ExecuteReaderAsync();
+            if (!await previewReader.ReadAsync()) return null;
+            var previewKey = previewReader.IsDBNull(0) ? "Staff" : previewReader.GetString(0);
+            return new UserAccess(previewKey, previewReader.GetString(1), previewRoleId, previewReader.GetFieldValue<string[]>(2));
+        }
         await using var command = new NpgsqlCommand("""
             SELECT u.role, u.role_id, COALESCE(r.name, s.name), COALESCE(r.permissions, s.permissions)
             FROM app_users u
@@ -2730,15 +2773,15 @@ public sealed record UserAccess(string Role, string RoleName, Guid? RoleId, stri
 
 static class PermissionCache
 {
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (DateTime Expires, UserAccess? Access)> Entries = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid User, Guid? Preview), (DateTime Expires, UserAccess? Access)> Entries = new();
     public static void Clear() => Entries.Clear();
 
-    public static async Task<UserAccess?> GetAsync(NpgsqlDataSource db, Guid restaurantId, Guid userId)
+    public static async Task<UserAccess?> GetAsync(NpgsqlDataSource db, Guid restaurantId, Guid userId, Guid? previewRoleId = null)
     {
-        if (Entries.TryGetValue(userId, out var entry) && entry.Expires > DateTime.UtcNow) return entry.Access;
+        if (Entries.TryGetValue((userId, previewRoleId), out var entry) && entry.Expires > DateTime.UtcNow) return entry.Access;
         await using var connection = await TenantDatabase.OpenForRestaurantAsync(db, restaurantId);
-        var access = await UserAccess.LoadAsync(connection, userId);
-        Entries[userId] = (DateTime.UtcNow.AddSeconds(10), access);
+        var access = await UserAccess.LoadAsync(connection, userId, previewRoleId);
+        Entries[(userId, previewRoleId)] = (DateTime.UtcNow.AddSeconds(10), access);
         return access;
     }
 }
@@ -2752,7 +2795,8 @@ sealed class PermissionClaimsTransformation(NpgsqlDataSource db) : IClaimsTransf
         if (!Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId) ||
             !Guid.TryParse(principal.FindFirstValue("restaurant_id"), out var restaurantId))
             return principal;
-        var access = await PermissionCache.GetAsync(db, restaurantId, userId);
+        Guid? previewRoleId = Guid.TryParse(principal.FindFirstValue("preview_role_id"), out var preview) ? preview : null;
+        var access = await PermissionCache.GetAsync(db, restaurantId, userId, previewRoleId);
         if (access is null) return principal;
         var identity = new ClaimsIdentity();
         identity.AddClaim(new Claim("perm_loaded", "1"));
@@ -2953,7 +2997,7 @@ public static class OrderPricing
 public sealed record PricingResult(decimal Discount, decimal Total);
 
 public sealed record LoginRequest(string Username, string Password);
-public sealed record LoginResponse(string Token, string Username, string Role, string RestaurantName, Guid RestaurantId, string? RoleName = null, string[]? Permissions = null);
+public sealed record LoginResponse(string Token, string Username, string Role, string RestaurantName, Guid RestaurantId, string? RoleName = null, string[]? Permissions = null, bool IsPreview = false);
 public sealed record CurrentAccessResponse(string Role, string RoleName, string[] Permissions);
 public sealed record RoleRequest(string? Name, List<string>? Permissions);
 public sealed record RoleChangeRequest(Guid? RoleId, string? Role);

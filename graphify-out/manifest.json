@@ -12,9 +12,9 @@
     "semantic_hash": "cec51f80ac04a995e9f4bd15188a2e12"
   },
   "backend/Restaurant.Api/Program.cs": {
-    "mtime": 1795055474.2951522,
-    "seen": 1795055750.0735133,
-    "ast_hash": "63e0d18b1f17b682bcb07dacb4f2f6b5",
+    "mtime": 1795095929.3308132,
+    "seen": 1795095952.6489122,
+    "ast_hash": "0d41519e2021a92bf3b86a22f77914a0",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Restaurant.Api.csproj": {
@@ -43,9 +43,9 @@
     "semantic_hash": "a06b7960d4e37bed1f04a2e49ce8639e"
   },
   "frontend/src/App.tsx": {
-    "mtime": 1795055612.667524,
-    "seen": 1795055750.0737615,
-    "ast_hash": "be3f0e9bfc0de44bf6dbc21b1dfe7494",
+    "mtime": 1795095808.0728924,
+    "seen": 1795095952.6490808,
+    "ast_hash": "64dcc4b6ea5c41c748ac8ac146820e95",
     "semantic_hash": ""
   },
   "frontend/src/main.tsx": {
@@ -79,9 +79,9 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1795055728.0800457,
-    "seen": 1795055750.0740702,
-    "ast_hash": "64d0af5b9aefd24597374f6f511581a0",
+    "mtime": 1795095929.3322408,
+    "seen": 1795095952.6492918,
+    "ast_hash": "b19e596376dc5386859d1888c101f4e1",
     "semantic_hash": ""
   },
   "README.md": {
@@ -193,15 +193,21 @@
     "semantic_hash": ""
   },
   "scripts/isolation-check.mjs": {
-    "mtime": 1795055183.0567522,
-    "seen": 1795055750.0740633,
-    "ast_hash": "7b14b504ff11d9a51685c135f977a61b",
+    "mtime": 1795095827.8378198,
+    "seen": 1795095952.649287,
+    "ast_hash": "2d3bc5323bf872b337e0ad0bf44719fe",
     "semantic_hash": ""
   },
   "scripts/roles-check.mjs": {
-    "mtime": 1795055474.2972715,
-    "seen": 1795055750.0740669,
-    "ast_hash": "ce71f4a017d7cc5aaa041426214c1fc9",
+    "mtime": 1795095855.399872,
+    "seen": 1795095952.6492894,
+    "ast_hash": "c7969f1d72f1c95ba004f013e52a608e",
+    "semantic_hash": ""
+  },
+  ".claude/launch.json": {
+    "mtime": 1795095552.5047207,
+    "seen": 1795095952.6480331,
+    "ast_hash": "3b2dcf7490a5fcc1561de9a683e3a443",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

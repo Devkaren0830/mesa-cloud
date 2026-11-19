@@ -117,6 +117,8 @@ await denied('POST usuario en B con rol de A', 'POST', '/api/users', B.token, { 
 const bUser = (await call('GET', '/api/users', B.token)).json[0]
 await denied('PUT rol de un usuario de B con rol de A', 'PUT', `/api/users/${bUser.id}/role`, B.token, { roleId: roleA.id })
 
+await denied('Vista previa en B con el rol de A', 'POST', `/api/roles/${roleA.id}/preview`, B.token)
+
 // --- Anónimo y sin token ---
 console.log('\nAcceso público y sin sesión')
 for (const path of ['/api/menu', '/api/tables', '/api/orders', '/api/users']) {

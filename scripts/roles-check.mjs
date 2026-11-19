@@ -151,5 +151,31 @@ check('Tras reasignar, el usuario pierde el rol propio al instante', await statu
 check('No se puede cambiar el propio rol', (await call('PUT', `/api/users/${(await call('GET', '/api/users', admin)).json.find(u => u.username.startsWith('zz_roles_admin')).id}/role`, admin, { role: 'Cashier' })).status === 400)
 check('Borrar rol sin miembros → 204', (await call('DELETE', `/api/roles/${roleId}`, admin)).status === 204)
 
+
+// --- Vista previa ("Ver como este rol") ---
+console.log('\nVista previa de un rol')
+const previewRole = (await call('POST', '/api/roles', admin, { name: 'Previsualizar', permissions: ['pos'] })).json.id
+for (const role of ['Manager', 'Cashier', 'Kitchen']) {
+  check(`Vista previa con ${role} → 403`, forbidden(await call('POST', `/api/roles/${previewRole}/preview`, tokens[role])))
+}
+check('Vista previa sin sesión → 401', (await call('POST', `/api/roles/${previewRole}/preview`, null)).status === 401)
+check('Vista previa del rol Administrador → 404', (await call('POST', `/api/roles/${adminRole.id}/preview`, admin)).status === 404)
+check('Vista previa de un rol inexistente → 404', (await call('POST', `/api/roles/${ghost}/preview`, admin)).status === 404)
+const preview = await call('POST', `/api/roles/${previewRole}/preview`, admin)
+check('Admin abre la vista previa → 200', preview.status === 200 && preview.json.isPreview === true && preview.json.roleName === 'Previsualizar', `(${preview.status} ${preview.text.slice(0, 120)})`)
+const pt = preview.json?.token
+const pStatus = async (method, path, body) => (await call(method, path, pt, body)).status
+const pMe = (await call('GET', '/api/auth/me', pt)).json
+check('/api/auth/me con vista previa muestra el rol probado', pMe?.role === 'Staff' && pMe.roleName === 'Previsualizar' && JSON.stringify(pMe.permissions) === '["pos"]', JSON.stringify(pMe))
+check('En vista previa no se gestiona el equipo', await pStatus('GET', '/api/users') === 403)
+check('En vista previa no se editan roles', await pStatus('GET', '/api/roles') === 403)
+check('En vista previa no se puede abrir otra vista previa (sin escalar)', await pStatus('POST', `/api/roles/${previewRole}/preview`) === 403)
+check('En vista previa sí se puede lo permitido ("pos")', await pStatus('POST', '/api/orders', { type: 'TakeAway', tableId: null, items: [] }) !== 403)
+check('En vista previa se rechaza lo no permitido (ocupar mesa)', await pStatus('PUT', `/api/tables/${ghost}/occupancy`, { isOccupied: true }) === 403)
+check('Quitar "pos" al rol afecta a la vista previa abierta', (await call('PUT', `/api/roles/${previewRole}`, admin, { name: 'Previsualizar', permissions: [] })).status === 204
+  && await pStatus('POST', '/api/orders', { type: 'TakeAway', tableId: null, items: [] }) === 403)
+check('El administrador sigue con todos sus permisos', (await call('GET', '/api/users', admin)).status === 200)
+check('Borrar el rol invalida la vista previa abierta', (await call('DELETE', `/api/roles/${previewRole}`, admin)).status === 204 && await pStatus('GET', '/api/orders') === 403)
+
 console.log(`\n${passed} comprobaciones correctas, ${failures.length} fallidas.`)
 if (failures.length) process.exit(1)
