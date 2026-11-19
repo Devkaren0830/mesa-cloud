@@ -1,8 +1,8 @@
 {
   "backend/Restaurant.Api.Tests/CoreRulesTests.cs": {
-    "mtime": 1795055437.890016,
-    "seen": 1795055750.0722446,
-    "ast_hash": "203dc7093a989e10ff64014368c0760e",
+    "mtime": 1795099203.8052921,
+    "seen": 1795099544.7958055,
+    "ast_hash": "63880d18884a5893f3ba5f04eff55a02",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api.Tests/Restaurant.Api.Tests.csproj": {
@@ -12,9 +12,9 @@
     "semantic_hash": "cec51f80ac04a995e9f4bd15188a2e12"
   },
   "backend/Restaurant.Api/Program.cs": {
-    "mtime": 1795096736.0108504,
-    "seen": 1795096798.3183353,
-    "ast_hash": "744390465ddda452d4b0f400b385c57b",
+    "mtime": 1795099203.8037398,
+    "seen": 1795099544.7970355,
+    "ast_hash": "60b88cd922bb03ce5bef9ef2fbcea3e3",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Restaurant.Api.csproj": {
@@ -43,9 +43,9 @@
     "semantic_hash": "a06b7960d4e37bed1f04a2e49ce8639e"
   },
   "frontend/src/App.tsx": {
-    "mtime": 1795096690.2737076,
-    "seen": 1795096798.3186533,
-    "ast_hash": "2b1d949e1e83845be2dadeb6247a13d9",
+    "mtime": 1795099203.80674,
+    "seen": 1795099544.7972867,
+    "ast_hash": "08126026ae6c630aa221c299c9780d39",
     "semantic_hash": ""
   },
   "frontend/src/main.tsx": {
@@ -79,15 +79,15 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1795096782.96019,
-    "seen": 1795096798.3190124,
-    "ast_hash": "d7144d904c09b8434e000b6c51c414ab",
+    "mtime": 1795099519.4876785,
+    "seen": 1795099544.7976243,
+    "ast_hash": "65a54d82d5d4e76d5abb06511fc669ce",
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1794989131.0555344,
-    "seen": 1795035213.212186,
-    "ast_hash": "5b17f904f8b96f3b71c942685e400fb4",
+    "mtime": 1795099343.247563,
+    "seen": 1795099544.7976277,
+    "ast_hash": "8ea192da8c4db27f38414d46fc889605",
     "semantic_hash": ""
   },
   "frontend/index.html": {
@@ -193,15 +193,15 @@
     "semantic_hash": ""
   },
   "scripts/isolation-check.mjs": {
-    "mtime": 1795096708.9162004,
-    "seen": 1795096798.319004,
-    "ast_hash": "4181784d0530eb89172a5e45fcfbb5a8",
+    "mtime": 1795099519.447002,
+    "seen": 1795099544.7976136,
+    "ast_hash": "a39064ded5e82d08852d5a6c312a9a9e",
     "semantic_hash": ""
   },
   "scripts/roles-check.mjs": {
-    "mtime": 1795096708.9216096,
-    "seen": 1795096798.3190086,
-    "ast_hash": "787ee45b0d816d80bec6ccb122090875",
+    "mtime": 1795099519.4592488,
+    "seen": 1795099544.797617,
+    "ast_hash": "578959855a770fd874b37d9f2265607d",
     "semantic_hash": ""
   },
   ".claude/launch.json": {
@@ -214,6 +214,24 @@
     "mtime": 1795055024.387868,
     "seen": 1795095956.4219658,
     "ast_hash": "c124aea2f739ee66e748d092d1a0a249",
+    "semantic_hash": ""
+  },
+  "scripts/cleanup-test-data.sh": {
+    "mtime": 1795099496.5626504,
+    "seen": 1795099544.7975447,
+    "ast_hash": "37f2dd52e6abef83c0d38897eceb42df",
+    "semantic_hash": ""
+  },
+  "scripts/email-check.mjs": {
+    "mtime": 1795099519.447196,
+    "seen": 1795099544.7976096,
+    "ast_hash": "ac49c712bded2f6e2a9410715e4d8eb9",
+    "semantic_hash": ""
+  },
+  "scripts/smtp-sink.mjs": {
+    "mtime": 1795099049.8549936,
+    "seen": 1795099544.7976203,
+    "ast_hash": "f0bd53478d06c55a52cd404123629573",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

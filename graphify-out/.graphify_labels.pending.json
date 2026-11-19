@@ -46,5 +46,11 @@
   "44": "LoginResponse",
   "45": "TableResponse",
   "46": "ResetPasswordRequest",
-  "47": "UserActiveRequest"
+  "47": "UserActiveRequest",
+  "48": "EmailSettings",
+  "49": "isolation-check.mjs",
+  "50": "email-check.mjs",
+  "51": "cleanup-test-data.sh",
+  "52": "AuthToken.CreateToken",
+  "53": "smtp-sink.mjs"
 }

@@ -13,3 +13,4 @@ obj/
 # Generados
 *.tsbuildinfo
 graphify-out/cache/
+scripts/.test-restaurants

@@ -26,7 +26,7 @@ type PublicMenu = { restaurantName: string; categories: Category[] }
 type CustomerSession = { token: string; accountId: string; email: string; name: string; phone: string }
 type CustomerRestaurant = { id: string; name: string; isListedInDirectory: boolean }
 type PublicRestaurant = { id: string; name: string }
-type CustomerReservation = { id: string; restaurantId: string; customerIdentityId: string | null; name: string; phone: string; requestedAt: string; partySize: number; notes: string; status: 'Pending' | 'Confirmed' | 'Declined' | 'Cancelled'; createdAt: string; tableId: string | null; tableName: string | null; restaurantName?: string | null; source?: 'Customer' | 'Staff' }
+type CustomerReservation = { id: string; restaurantId: string; customerIdentityId: string | null; name: string; phone: string; requestedAt: string; partySize: number; notes: string; status: 'Pending' | 'Confirmed' | 'Declined' | 'Cancelled'; createdAt: string; tableId: string | null; tableName: string | null; restaurantName?: string | null; source?: 'Customer' | 'Staff'; contactEmail?: string | null }
 type PublicTable = { id: string; name: string; seats: number; x: number | null; y: number | null; shape: 'round' | 'square'; roomId: string | null; isOccupied: boolean }
 type PublicFloorPlan = { objects: FloorShape[]; tables: PublicTable[] }
 const CUSTOMER_SESSION_KEY = 'mesa-customer-session'
@@ -233,6 +233,19 @@ function boundsOverlap(a: { x: number; y: number; width: number; height: number 
     a.x + a.width + spacing > b.x &&
     a.y < b.y + b.height + spacing &&
     a.y + a.height + spacing > b.y
+}
+
+let emailEnabledCache: boolean | null = null
+function useEmailEnabled() {
+  const [enabled, setEnabled] = useState(emailEnabledCache ?? false)
+  useEffect(() => {
+    if (emailEnabledCache !== null) return
+    fetch(`${API_URL}/api/public/config`)
+      .then(response => response.ok ? response.json() as Promise<{ emailEnabled?: boolean }> : null)
+      .then(config => { emailEnabledCache = !!config?.emailEnabled; setEnabled(emailEnabledCache) })
+      .catch(() => undefined)
+  }, [])
+  return enabled
 }
 
 async function api<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
@@ -903,6 +916,8 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
   const [showForm, setShowForm] = useState(false)
   const [guestName, setGuestName] = useState('')
   const [guestPhone, setGuestPhone] = useState('')
+  const [guestEmail, setGuestEmail] = useState('')
+  const emailEnabled = useEmailEnabled()
   const [reservationAt, setReservationAt] = useState('')
   const [partySize, setPartySize] = useState('2')
   const [notes, setNotes] = useState('')
@@ -977,6 +992,7 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
     setPartySize(String(Math.min(2, table.seats)))
     setGuestName('')
     setGuestPhone('')
+    setGuestEmail('')
     setNotes('')
     setSuccess('')
     setShowForm(true)
@@ -995,11 +1011,13 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
           phone: guestPhone,
           requestedAt: new Date(reservationAt).toISOString(),
           partySize: Number(partySize),
-          notes
+          notes,
+          email: emailEnabled && guestEmail.trim() ? guestEmail.trim() : undefined,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
         })
       })
       setShowForm(false)
-      setSuccess(`Reserva confirmada para ${guestName.trim()} en ${selected.name}.`)
+      setSuccess(`Reserva confirmada para ${guestName.trim()} en ${selected.name}.${emailEnabled && guestEmail.trim() ? ` Le enviamos la confirmación a ${guestEmail.trim()}.` : ''}`)
       await loadHistory(selected.id)
       onRefresh()
     } catch (reason) {
@@ -1045,7 +1063,7 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
   const reservationRow = (reservation: CustomerReservation, canCancel: boolean) => <article className="table-reservation" key={reservation.id}>
     <div>
       <strong>{reservation.name} · {reservation.partySize} {reservation.partySize === 1 ? 'persona' : 'personas'}</strong>
-      <span>{new Date(reservation.requestedAt).toLocaleString('es')} · {reservation.phone}</span>
+      <span>{new Date(reservation.requestedAt).toLocaleString('es')} · {reservation.phone}{reservation.contactEmail ? ` · ${reservation.contactEmail}` : ''}</span>
       <small>{reservation.source === 'Staff' ? 'Creada en el restaurante' : 'Creada por el cliente'}</small>
       {reservation.notes && <small>{reservation.notes}</small>}
     </div>
@@ -1137,6 +1155,7 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
           {canReserve && showForm && <form className="table-reservation-form" onSubmit={event => void submitReservation(event)}>
             <label>Nombre<input value={guestName} maxLength={120} onChange={event => setGuestName(event.target.value)} required autoFocus /></label>
             <label>Teléfono<input type="tel" value={guestPhone} onChange={event => setGuestPhone(event.target.value)} required /></label>
+            {emailEnabled && <label>Correo (opcional)<input type="email" autoComplete="off" value={guestEmail} maxLength={254} onChange={event => setGuestEmail(event.target.value)} placeholder="Para enviarle la confirmación" /></label>}
             <label>Fecha y hora<input type="datetime-local" value={reservationAt} min={localDateTimeInput(new Date())} max={localDateTimeInput(new Date(Date.now() + 180 * 24 * 60 * 60_000))} onChange={event => setReservationAt(event.target.value)} required /></label>
             <label>Personas<input type="number" min={1} max={selected.seats} value={partySize} onChange={event => setPartySize(event.target.value)} required /></label>
             <label>Notas (opcional)<textarea value={notes} maxLength={500} rows={2} onChange={event => setNotes(event.target.value)} /></label>
@@ -2250,7 +2269,7 @@ function ReservationsPanel({ user, reservationsTick, onError }: {
       {reservations.length === 0
         ? <p className="muted">Todavía no hay solicitudes de reserva.</p>
         : <div className="reservation-list">{reservations.map(reservation => <article className="reservation-row" key={reservation.id}>
-        <div><strong>{reservation.name} · {reservation.partySize} {reservation.partySize === 1 ? 'persona' : 'personas'}</strong><span>{new Date(reservation.requestedAt).toLocaleString('es')} · {reservation.phone}</span>{reservation.tableName && <small>Mesa solicitada: {reservation.tableName}</small>}{reservation.notes && <small>{reservation.notes}</small>}</div>
+        <div><strong>{reservation.name} · {reservation.partySize} {reservation.partySize === 1 ? 'persona' : 'personas'}</strong><span>{new Date(reservation.requestedAt).toLocaleString('es')} · {reservation.phone}{reservation.contactEmail ? ` · ${reservation.contactEmail}` : ''}</span>{reservation.tableName && <small>Mesa solicitada: {reservation.tableName}</small>}{reservation.notes && <small>{reservation.notes}</small>}</div>
           <div className="reservation-actions"><span className={`reservation-status ${reservation.status.toLowerCase()}`}>{reservationStatusLabels[reservation.status]}</span>
             {reservation.status === 'Pending' && <><button type="button" className="button primary" onClick={() => void updateReservationStatus(reservation, 'Confirmed')}>Confirmar</button><button type="button" className="button secondary" onClick={() => void updateReservationStatus(reservation, 'Declined')}>Rechazar</button></>}
             {reservation.status === 'Confirmed' && <button type="button" className="button secondary" onClick={() => void cancelReservation(reservation)}>Cancelar</button>}
@@ -2632,14 +2651,17 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
   const [reservationPartySize, setReservationPartySize] = useState('2')
   const [reservationNotes, setReservationNotes] = useState('')
   const [rememberContact, setRememberContact] = useState(false)
-  const [lastReservation, setLastReservation] = useState<{ name: string; at: string; people: number; table: string | null; notes: string } | null>(null)
+  const [reservationEmail, setReservationEmail] = useState('')
+  const emailEnabled = useEmailEnabled()
+  const [lastReservation, setLastReservation] = useState<{ name: string; at: string; people: number; table: string | null; notes: string; email: string | null } | null>(null)
   useEffect(() => {
     // Datos de contacto guardados solo en este dispositivo, y solo si el cliente lo aceptó antes.
     try {
-      const saved = JSON.parse(localStorage.getItem(GUEST_CONTACT_KEY) || 'null') as { name?: string; phone?: string } | null
+      const saved = JSON.parse(localStorage.getItem(GUEST_CONTACT_KEY) || 'null') as { name?: string; phone?: string; email?: string } | null
       if (saved?.name || saved?.phone) {
         setName(saved.name || '')
         setPhone(saved.phone || '')
+        setReservationEmail(saved.email || '')
         setRememberContact(true)
       }
     } catch { /* sin almacenamiento disponible */ }
@@ -2894,11 +2916,12 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
           ...(customerSession ? { Authorization: `Bearer ${customerSession.token}` } : {})
         },
         body: JSON.stringify({
-          ...(!customerSession ? { name, phone } : {}),
+          ...(!customerSession ? { name, phone, email: emailEnabled && reservationEmail.trim() ? reservationEmail.trim() : undefined } : {}),
           requestedAt: new Date(reservationDateTime).toISOString(),
           partySize: Number(reservationPartySize),
           notes: reservationNotes,
-          tableId: selectedTableId
+          tableId: selectedTableId,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
         })
       })
       const result = await response.json().catch(() => null) as { error?: string; title?: string; errors?: Record<string, string[]> } | null
@@ -2909,11 +2932,12 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
         at: reservationDateTime,
         people: Number(reservationPartySize),
         table: publicFloorPlan.tables.find(table => table.id === selectedTableId)?.name ?? null,
-        notes: reservationNotes.trim()
+        notes: reservationNotes.trim(),
+        email: emailEnabled ? (customerSession?.email ?? (reservationEmail.trim() || null)) : null
       })
       if (!customerSession) {
         try {
-          if (rememberContact) localStorage.setItem(GUEST_CONTACT_KEY, JSON.stringify({ name: name.trim(), phone }))
+          if (rememberContact) localStorage.setItem(GUEST_CONTACT_KEY, JSON.stringify({ name: name.trim(), phone, email: reservationEmail.trim() }))
           else localStorage.removeItem(GUEST_CONTACT_KEY)
         } catch { /* sin almacenamiento disponible */ }
       }
@@ -2925,6 +2949,7 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
         if (!rememberContact) {
           setName('')
           setPhone('')
+          setReservationEmail('')
         }
       } else {
         await loadCustomerReservations(customerSession.token)
@@ -3065,15 +3090,17 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
             <dt>Personas</dt><dd>{lastReservation.people}</dd>
             <dt>Mesa</dt><dd>{lastReservation.table ?? 'La asigna el restaurante'}</dd>
             {lastReservation.notes && <><dt>Nota</dt><dd>{lastReservation.notes}</dd></>}
+            {lastReservation.email && <><dt>Confirmación</dt><dd>Enviada a {lastReservation.email}</dd></>}
           </dl>
           <p>La mesa queda bloqueada desde una hora antes hasta una hora después. Si no puedes asistir, avisa al restaurante.</p>
           <button type="button" className="text-button" onClick={() => setLastReservation(null)}>Hacer otra reserva</button>
         </div>}
-        <p className="muted">Enviaremos tu solicitud al restaurante. Espera su confirmación antes de ir.</p>
+        <p className="muted">Tu reserva queda confirmada al instante{emailEnabled ? ' y te enviamos el aviso por correo si dejas tu dirección' : ''}.</p>
         {customerSession
           ? <div className="customer-profile-summary"><strong>Reserva para {customerSession.name}</strong><span>{customerSession.phone} · {customerSession.email}</span></div>
           : <><label>Nombre<input autoComplete="name" value={name} onChange={event => setName(event.target.value)} maxLength={120} required /></label>
             <label>Teléfono<input type="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} maxLength={30} placeholder="+57 300 123 4567" required /></label>
+            {emailEnabled && <label>Correo (opcional)<input type="email" autoComplete="email" value={reservationEmail} onChange={event => setReservationEmail(event.target.value)} maxLength={254} placeholder="Para enviarte la confirmación" /></label>}
             <label className="remember-contact"><input type="checkbox" checked={rememberContact} onChange={event => setRememberContact(event.target.checked)} /> Recordar mis datos en este dispositivo</label></>}
         <label>Fecha y hora<input id="reservation-datetime" type="datetime-local" value={reservationDateTime} min={localDateTimeInput(new Date(Date.now() + 30 * 60_000))} max={localDateTimeInput(new Date(Date.now() + 180 * 24 * 60 * 60_000))} onChange={event => setReservationDateTime(event.target.value)} required /></label>
         <label>Personas<input type="number" min="1" max="20" value={reservationPartySize} onChange={event => setReservationPartySize(event.target.value)} required /></label>

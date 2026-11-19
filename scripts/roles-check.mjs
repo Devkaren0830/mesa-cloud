@@ -3,6 +3,8 @@
 // Crea un restaurante de prueba con un usuario por rol y una cuenta de cliente global.
 // Límites de registro: 3 restaurantes/hora y 5 clientes/hora por IP; reinicia la API si los agotas.
 import { randomUUID } from 'node:crypto'
+import { appendFileSync } from 'node:fs'
+const logTestRestaurant = (id) => { try { appendFileSync(new URL('./.test-restaurants', import.meta.url), id + '\n') } catch { /* sin permiso de escritura */ } }
 
 const base = process.env.API_URL ?? 'http://localhost:5080'
 const run = randomUUID().slice(0, 8)
@@ -24,6 +26,7 @@ async function call(method, path, token, body) {
 const password = `Contraseña-${run}-segura`
 const reg = await call('POST', '/api/auth/register', null, { restaurantName: `ZZ Roles ${run}`, username: `zz_roles_admin_${run}`, password })
 if (reg.status !== 201) { console.error('No se pudo registrar el restaurante:', reg.status, reg.text); process.exit(2) }
+logTestRestaurant(reg.json.restaurantId)
 const tokens = { Administrator: reg.json.token }
 for (const role of ['Cashier', 'Kitchen', 'Manager']) {
   const username = `zz_roles_${role.toLowerCase()}_${run}`

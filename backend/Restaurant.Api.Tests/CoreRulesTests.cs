@@ -185,3 +185,91 @@ public class PermissionRulesTests
         Assert.Empty(Permissions.DefaultsFor("Staff"));
     }
 }
+
+public class ReservationEmailTests
+{
+    [Theory]
+    [InlineData("cliente@example.com")]
+    [InlineData("  cliente@example.com  ")]
+    public void ContactEmail_AcceptsSimpleAddresses(string value)
+    {
+        Assert.True(ContactEmailRules.TryNormalize(value, out var email));
+        Assert.Equal("cliente@example.com", email);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void ContactEmail_IsOptional(string? value)
+    {
+        Assert.True(ContactEmailRules.TryNormalize(value, out var email));
+        Assert.Null(email);
+    }
+
+    [Theory]
+    [InlineData("sin-arroba")]
+    [InlineData("a@b")]
+    [InlineData("Nombre <a@b.co>")]
+    [InlineData("a@b.co, c@d.co")]
+    [InlineData("a b@c.co")]
+    [InlineData("a@b.co\r\nBcc: x@y.co")]
+    public void ContactEmail_RejectsInvalidOrInjectedValues(string value)
+    {
+        Assert.False(ContactEmailRules.TryNormalize(value, out _));
+    }
+
+    private static ReservationEmailData Sample(string? email = "cliente@example.com") =>
+        new("Juana", email, new DateTimeOffset(2026, 11, 18, 18, 30, 0, TimeSpan.Zero), 4, "Mesa 3", "Ventana", "La Casa\r\nBcc: x@y.co");
+
+    [Fact]
+    public void Build_ConfirmedUsesRestaurantTimeZoneAndDetails()
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("test", TimeSpan.FromHours(-5), "test", "test");
+        var message = ReservationEmails.Build("Confirmed", Sample(), zone)!;
+
+        Assert.Equal("cliente@example.com", message.To);
+        Assert.Contains("Reserva confirmada", message.Subject);
+        Assert.Contains("miércoles 18 de noviembre de 2026, 13:30", message.Body);
+        Assert.Contains("Personas: 4", message.Body);
+        Assert.Contains("Mesa: Mesa 3", message.Body);
+        Assert.Contains("Notas: Ventana", message.Body);
+    }
+
+    [Fact]
+    public void Build_UsesTheReservationTimeZoneOverTheServerOne()
+    {
+        var message = ReservationEmails.Build("Confirmed", Sample() with { TimeZone = "America/Bogota" }, TimeZoneInfo.Utc)!;
+
+        Assert.Contains("13:30", message.Body);
+    }
+
+    [Theory]
+    [InlineData("America/Bogota", "America/Bogota")]
+    [InlineData("UTC", "UTC")]
+    [InlineData("no/existe", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void ValidZoneId_OnlyAcceptsKnownZones(string? id, string? expected)
+    {
+        Assert.Equal(expected, ReservationEmails.ValidZoneId(id));
+    }
+
+    [Fact]
+    public void Build_NeverPutsLineBreaksInTheSubject()
+    {
+        var message = ReservationEmails.Build("Cancelled", Sample(), TimeZoneInfo.Utc)!;
+
+        Assert.DoesNotContain('\n', message.Subject);
+        Assert.DoesNotContain('\r', message.Subject);
+        Assert.Contains("cancelada", message.Subject);
+    }
+
+    [Fact]
+    public void Build_ReturnsNullWithoutEmailOrForOtherStatuses()
+    {
+        Assert.Null(ReservationEmails.Build("Confirmed", Sample(null), TimeZoneInfo.Utc));
+        Assert.Null(ReservationEmails.Build("Pending", Sample(), TimeZoneInfo.Utc));
+        Assert.Contains("no pudo aceptar", ReservationEmails.Build("Declined", Sample(), TimeZoneInfo.Utc)!.Body);
+    }
+}

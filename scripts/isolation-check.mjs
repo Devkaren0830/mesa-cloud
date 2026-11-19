@@ -4,6 +4,8 @@
 //   API_URL=http://host:puerto node scripts/isolation-check.mjs
 // Nota: el registro tiene límite de 3 por hora y por IP; reinicia la API si lo agotaste.
 import { randomUUID } from 'node:crypto'
+import { appendFileSync } from 'node:fs'
+const logTestRestaurant = (id) => { try { appendFileSync(new URL('./.test-restaurants', import.meta.url), id + '\n') } catch { /* sin permiso de escritura */ } }
 
 const base = process.env.API_URL ?? 'http://localhost:5080'
 const run = randomUUID().slice(0, 8)
@@ -47,6 +49,7 @@ async function register(label) {
     console.error(`No se pudo registrar el restaurante ${label}: ${r.status} ${r.text}`)
     process.exit(2)
   }
+  logTestRestaurant(r.json.restaurantId)
   return { token: r.json.token, restaurantId: r.json.restaurantId, username, password }
 }
 
@@ -155,4 +158,4 @@ check('A tiene una sola reserva y no fue cancelada', Array.isArray(aRes) && aRes
 
 console.log(`\n${passed} comprobaciones correctas, ${failures.length} fallidas.`)
 if (failures.length) { console.log('Fallos:\n - ' + failures.join('\n - ')); process.exit(1) }
-console.log(`Los restaurantes de prueba "ZZ Aislamiento … ${run}" quedan en la base; bórralos si no los quieres.`)
+console.log('Los restaurantes de prueba quedan anotados; bórralos con: bash scripts/cleanup-test-data.sh')

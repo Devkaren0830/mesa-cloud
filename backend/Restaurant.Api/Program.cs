@@ -26,6 +26,9 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton(NpgsqlDataSource.Create(connectionString));
 builder.Services.AddSingleton<IClaimsTransformation, PermissionClaimsTransformation>();
+builder.Services.AddSingleton(EmailSettings.FromConfiguration(builder.Configuration));
+builder.Services.AddSingleton<EmailQueue>();
+builder.Services.AddHostedService<EmailWorker>();
 builder.Services.AddSignalR().AddJsonProtocol(options =>
     options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
@@ -263,6 +266,8 @@ app.MapPost("/api/auth/change-password", async (ChangePasswordRequest request, C
 }).RequireAuthorization("Orders");
 
 var publicApi = app.MapGroup("/api/public").AllowAnonymous();
+
+publicApi.MapGet("/config", (EmailSettings email) => Results.Ok(new { emailEnabled = email.Enabled }));
 
 publicApi.MapGet("/restaurants", async (NpgsqlDataSource db) =>
 {
@@ -587,11 +592,14 @@ publicApi.MapPost("/{restaurantId:guid}/reservations", async (
     CustomerReservationRequest request,
     ClaimsPrincipal principal,
     NpgsqlDataSource db,
+    EmailQueue emails,
     IHubContext<RestaurantUpdatesHub> updates) =>
 {
     var requestedAt = request.RequestedAt.ToUniversalTime();
     var name = request.Name?.Trim() ?? "";
     var phone = CustomerContactRules.NormalizePhone(request.Phone);
+    if (!ContactEmailRules.TryNormalize(request.Email, out var contactEmail))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["email"] = ["Escribe un correo electrónico válido."] });
     Guid? customerIdentityId = null;
     if (principal.IsInRole("Customer") &&
         Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out var identityId))
@@ -618,13 +626,14 @@ publicApi.MapPost("/{restaurantId:guid}/reservations", async (
     if (customerIdentityId is not null)
     {
         await using var customerCommand = new NpgsqlCommand(
-            "SELECT name, phone FROM customer_identities WHERE id = @id", connection);
+            "SELECT name, phone, email FROM customer_identities WHERE id = @id", connection);
         customerCommand.Parameters.AddWithValue("id", customerIdentityId.Value);
         await using var reader = await customerCommand.ExecuteReaderAsync();
         if (!await reader.ReadAsync())
             return Results.Unauthorized();
         name = reader.GetString(0);
         phone = reader.GetString(1);
+        contactEmail = reader.IsDBNull(2) ? null : reader.GetString(2);
     }
 
     if (request.TableId is Guid tableId)
@@ -668,8 +677,8 @@ publicApi.MapPost("/{restaurantId:guid}/reservations", async (
 
     await using var reservationCommand = new NpgsqlCommand("""
         INSERT INTO customer_reservations
-            (id, customer_identity_id, customer_name, customer_phone, requested_at, party_size, notes, table_id, status)
-        VALUES (@id, @identity, @name, @phone, @requested_at, @party_size, @notes, @table, 'Confirmed')
+            (id, customer_identity_id, customer_name, customer_phone, requested_at, party_size, notes, table_id, status, contact_email, time_zone)
+        VALUES (@id, @identity, @name, @phone, @requested_at, @party_size, @notes, @table, 'Confirmed', @email, @zone)
         RETURNING created_at
         """, connection, transaction);
     var reservationId = Guid.NewGuid();
@@ -681,6 +690,8 @@ publicApi.MapPost("/{restaurantId:guid}/reservations", async (
     reservationCommand.Parameters.AddWithValue("party_size", request.PartySize);
     reservationCommand.Parameters.AddWithValue("notes", request.Notes?.Trim() ?? "");
     reservationCommand.Parameters.AddWithValue("table", (object?)request.TableId ?? DBNull.Value);
+    reservationCommand.Parameters.AddWithValue("email", NpgsqlDbType.Text, (object?)contactEmail ?? DBNull.Value);
+    reservationCommand.Parameters.AddWithValue("zone", NpgsqlDbType.Text, (object?)ReservationEmails.ValidZoneId(request.TimeZone) ?? DBNull.Value);
     var createdAtValue = await reservationCommand.ExecuteScalarAsync();
     var createdAt = createdAtValue switch
     {
@@ -702,7 +713,8 @@ publicApi.MapPost("/{restaurantId:guid}/reservations", async (
     await transaction.CommitAsync();
     var response = new CustomerReservationResponse(
         reservationId, restaurantId, customerIdentityId, name, phone, requestedAt, request.PartySize,
-        request.Notes?.Trim() ?? "", "Confirmed", createdAt, request.TableId, null);
+        request.Notes?.Trim() ?? "", "Confirmed", createdAt, request.TableId, null, ContactEmail: contactEmail);
+    await ReservationEmails.NotifyAsync(connection, reservationId, "Confirmed", emails);
     await updates.Clients.Group(TenantGroups.Workspace(restaurantId)).SendAsync("ReservationsChanged");
     return Results.Created($"/api/public/{restaurantId}/reservations/{reservationId}", response);
 }).RequireRateLimiting("public-order");
@@ -735,7 +747,7 @@ api.MapGet("/reservations", async (ClaimsPrincipal principal, NpgsqlDataSource d
     await using var connection = await TenantDatabase.OpenAsync(db, principal);
     await using var command = new NpgsqlCommand("""
         SELECT r.id, r.customer_identity_id, r.customer_name, r.customer_phone, r.requested_at,
-               r.party_size, r.notes, r.status, r.created_at, r.table_id, t.name
+               r.party_size, r.notes, r.status, r.created_at, r.table_id, t.name, r.contact_email
         FROM customer_reservations r
         LEFT JOIN dining_tables t ON t.id = r.table_id
         ORDER BY CASE r.status WHEN 'Pending' THEN 0 ELSE 1 END, r.requested_at
@@ -750,7 +762,8 @@ api.MapGet("/reservations", async (ClaimsPrincipal principal, NpgsqlDataSource d
             reader.GetInt32(5), reader.GetString(6), reader.GetString(7),
             reader.GetFieldValue<DateTimeOffset>(8),
             reader.IsDBNull(9) ? null : reader.GetGuid(9),
-            reader.IsDBNull(10) ? null : reader.GetString(10)));
+            reader.IsDBNull(10) ? null : reader.GetString(10),
+            ContactEmail: reader.IsDBNull(11) ? null : reader.GetString(11)));
     return Results.Ok(reservations);
 }).RequireAuthorization("ReservationsManage");
 
@@ -759,18 +772,28 @@ api.MapPatch("/reservations/{id:guid}/status", async (
     CustomerReservationStatusRequest request,
     ClaimsPrincipal principal,
     NpgsqlDataSource db,
+    EmailQueue emails,
     IHubContext<RestaurantUpdatesHub> updates) =>
 {
     if (request.Status is not ("Confirmed" or "Declined"))
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["status"] = ["Selecciona confirmar o rechazar la solicitud."] });
     await using var connection = await TenantDatabase.OpenAsync(db, principal);
+    string? previousStatus;
+    await using (var current = new NpgsqlCommand("SELECT status FROM customer_reservations WHERE id = @id", connection))
+    {
+        current.Parameters.AddWithValue("id", id);
+        previousStatus = await current.ExecuteScalarAsync() as string;
+    }
+    if (previousStatus is null)
+        return Results.NotFound();
     await using var command = new NpgsqlCommand(
         "UPDATE customer_reservations SET status = @status WHERE id = @id",
         connection);
     command.Parameters.AddWithValue("status", request.Status);
     command.Parameters.AddWithValue("id", id);
-    if (await command.ExecuteNonQueryAsync() == 0)
-        return Results.NotFound();
+    await command.ExecuteNonQueryAsync();
+    if (previousStatus != request.Status)
+        await ReservationEmails.NotifyAsync(connection, id, request.Status, emails);
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("ReservationsChanged");
     return Results.NoContent();
 }).RequireAuthorization("ReservationsManage");
@@ -780,7 +803,7 @@ api.MapGet("/tables/{id:guid}/reservations", async (Guid id, ClaimsPrincipal pri
     await using var connection = await TenantDatabase.OpenAsync(db, principal);
     await using var command = new NpgsqlCommand("""
         SELECT r.id, r.customer_identity_id, r.customer_name, r.customer_phone, r.requested_at,
-               r.party_size, r.notes, r.status, r.created_at, r.table_id, t.name, r.source
+               r.party_size, r.notes, r.status, r.created_at, r.table_id, t.name, r.source, r.contact_email
         FROM customer_reservations r
         JOIN dining_tables t ON t.id = r.table_id
         WHERE r.table_id = @table_id
@@ -797,7 +820,8 @@ api.MapGet("/tables/{id:guid}/reservations", async (Guid id, ClaimsPrincipal pri
             reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4),
             reader.GetInt32(5), reader.GetString(6), reader.GetString(7),
             reader.GetFieldValue<DateTimeOffset>(8),
-            reader.GetGuid(9), reader.GetString(10), null, reader.GetString(11)));
+            reader.GetGuid(9), reader.GetString(10), null, reader.GetString(11),
+            reader.IsDBNull(12) ? null : reader.GetString(12)));
     return Results.Ok(reservations);
 }).RequireAuthorization("Reservations");
 
@@ -806,6 +830,7 @@ api.MapPost("/tables/{id:guid}/reservations", async (
     StaffReservationRequest request,
     ClaimsPrincipal principal,
     NpgsqlDataSource db,
+    EmailQueue emails,
     IHubContext<RestaurantUpdatesHub> updates) =>
 {
     var requestedAt = request.RequestedAt.ToUniversalTime();
@@ -815,6 +840,8 @@ api.MapPost("/tables/{id:guid}/reservations", async (
     var validationError = StaffReservationRules.Validate(name, request.Phone, request.PartySize, requestedAt, notes, DateTimeOffset.UtcNow);
     if (validationError is not null)
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["reservation"] = [validationError] });
+    if (!ContactEmailRules.TryNormalize(request.Email, out var contactEmail))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["email"] = ["Escribe un correo electrónico válido."] });
 
     await using var connection = await TenantDatabase.OpenAsync(db, principal);
     await using var transaction = await connection.BeginTransactionAsync();
@@ -834,8 +861,8 @@ api.MapPost("/tables/{id:guid}/reservations", async (
 
     await using var insert = new NpgsqlCommand("""
         INSERT INTO customer_reservations
-            (id, customer_name, customer_phone, requested_at, party_size, notes, table_id, status, source)
-        VALUES (@id, @name, @phone, @requested_at, @party_size, @notes, @table, 'Confirmed', 'Staff')
+            (id, customer_name, customer_phone, requested_at, party_size, notes, table_id, status, source, contact_email, time_zone)
+        VALUES (@id, @name, @phone, @requested_at, @party_size, @notes, @table, 'Confirmed', 'Staff', @email, @zone)
         RETURNING created_at
         """, connection, transaction);
     var reservationId = Guid.NewGuid();
@@ -846,6 +873,8 @@ api.MapPost("/tables/{id:guid}/reservations", async (
     insert.Parameters.AddWithValue("party_size", request.PartySize);
     insert.Parameters.AddWithValue("notes", notes);
     insert.Parameters.AddWithValue("table", id);
+    insert.Parameters.AddWithValue("email", NpgsqlDbType.Text, (object?)contactEmail ?? DBNull.Value);
+    insert.Parameters.AddWithValue("zone", NpgsqlDbType.Text, (object?)ReservationEmails.ValidZoneId(request.TimeZone) ?? DBNull.Value);
     var createdAt = (await insert.ExecuteScalarAsync()) switch
     {
         DateTimeOffset offset => offset,
@@ -853,18 +882,20 @@ api.MapPost("/tables/{id:guid}/reservations", async (
         _ => throw new InvalidOperationException("Could not read the reservation creation time.")
     };
     await transaction.CommitAsync();
+    await ReservationEmails.NotifyAsync(connection, reservationId, "Confirmed", emails);
 
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("ReservationsChanged");
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
     return Results.Created($"/api/tables/{id}/reservations/{reservationId}", new CustomerReservationResponse(
         reservationId, Guid.Parse(principal.FindFirstValue("restaurant_id")!), null, name, phone, requestedAt,
-        request.PartySize, notes, "Confirmed", createdAt, id, null, null, "Staff"));
+        request.PartySize, notes, "Confirmed", createdAt, id, null, null, "Staff", contactEmail));
 }).RequireAuthorization("Reservations");
 
 api.MapPost("/reservations/{id:guid}/cancel", async (
     Guid id,
     ClaimsPrincipal principal,
     NpgsqlDataSource db,
+    EmailQueue emails,
     IHubContext<RestaurantUpdatesHub> updates) =>
 {
     await using var connection = await TenantDatabase.OpenAsync(db, principal);
@@ -874,6 +905,7 @@ api.MapPost("/reservations/{id:guid}/cancel", async (
     command.Parameters.AddWithValue("id", id);
     if (await command.ExecuteNonQueryAsync() == 0)
         return Results.NotFound();
+    await ReservationEmails.NotifyAsync(connection, id, "Cancelled", emails);
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("ReservationsChanged");
     await updates.Clients.Group(TenantGroups.Workspace(principal)).SendAsync("TablesChanged");
     return Results.NoContent();
@@ -2879,6 +2911,176 @@ static class RoleStore
     }
 }
 
+public sealed record EmailMessage(string To, string Subject, string Body);
+
+/// <summary>Configuración SMTP (Smtp__Host, Smtp__Port, Smtp__User, Smtp__Password, Smtp__From, Smtp__FromName, Smtp__EnableSsl). Sin Smtp__Host el envío queda desactivado.</summary>
+public sealed class EmailSettings
+{
+    public string Host { get; init; } = "";
+    public int Port { get; init; } = 587;
+    public string User { get; init; } = "";
+    public string Password { get; init; } = "";
+    public string From { get; init; } = "";
+    public string FromName { get; init; } = "Mesa Cloud";
+    public bool EnableSsl { get; init; } = true;
+    public TimeZoneInfo TimeZone { get; init; } = TimeZoneInfo.Utc;
+    public bool Enabled => !string.IsNullOrWhiteSpace(Host) && ContactEmailRules.TryNormalize(From, out var from) && from is not null;
+
+    public static EmailSettings FromConfiguration(IConfiguration config)
+    {
+        var timeZone = TimeZoneInfo.Utc;
+        try { timeZone = TimeZoneInfo.FindSystemTimeZoneById(config["Reports:TimeZone"] ?? "UTC"); } catch (TimeZoneNotFoundException) { }
+        return new EmailSettings
+        {
+            Host = config["Smtp:Host"] ?? "",
+            Port = int.TryParse(config["Smtp:Port"], out var port) ? port : 587,
+            User = config["Smtp:User"] ?? "",
+            Password = config["Smtp:Password"] ?? "",
+            From = config["Smtp:From"] ?? "",
+            FromName = string.IsNullOrWhiteSpace(config["Smtp:FromName"]) ? "Mesa Cloud" : config["Smtp:FromName"]!,
+            EnableSsl = !bool.TryParse(config["Smtp:EnableSsl"], out var ssl) || ssl,
+            TimeZone = timeZone
+        };
+    }
+}
+
+/// <summary>Cola en memoria: los endpoints encolan y un servicio en segundo plano envía, así un fallo de SMTP nunca rompe una reserva.</summary>
+public sealed class EmailQueue(EmailSettings settings)
+{
+    private readonly System.Threading.Channels.Channel<EmailMessage> channel =
+        System.Threading.Channels.Channel.CreateBounded<EmailMessage>(new System.Threading.Channels.BoundedChannelOptions(500)
+        {
+            FullMode = System.Threading.Channels.BoundedChannelFullMode.DropWrite
+        });
+    public EmailSettings Settings => settings;
+    public System.Threading.Channels.ChannelReader<EmailMessage> Reader => channel.Reader;
+    public void Enqueue(EmailMessage message)
+    {
+        if (settings.Enabled) channel.Writer.TryWrite(message);
+    }
+}
+
+sealed class EmailWorker(EmailQueue queue, ILogger<EmailWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var settings = queue.Settings;
+        if (!settings.Enabled)
+        {
+            logger.LogInformation("Correo desactivado: configura Smtp__Host y Smtp__From para avisar a los clientes de sus reservas.");
+            return;
+        }
+        await foreach (var message in queue.Reader.ReadAllAsync(stoppingToken))
+        {
+            for (var attempt = 1; attempt <= 3; attempt++)
+            {
+                try
+                {
+                    using var client = new System.Net.Mail.SmtpClient(settings.Host, settings.Port)
+                    {
+                        EnableSsl = settings.EnableSsl,
+                        Timeout = 15_000
+                    };
+                    if (!string.IsNullOrEmpty(settings.User))
+                        client.Credentials = new System.Net.NetworkCredential(settings.User, settings.Password);
+                    using var mail = new MailMessage { From = new MailAddress(settings.From, settings.FromName), Subject = message.Subject, Body = message.Body, IsBodyHtml = false };
+                    mail.To.Add(message.To);
+                    await client.SendMailAsync(mail, stoppingToken);
+                    break;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "No se pudo enviar el correo de reserva (intento {Attempt} de 3).", attempt);
+                    if (attempt < 3) await Task.Delay(TimeSpan.FromSeconds(attempt * 3), stoppingToken);
+                }
+            }
+        }
+    }
+}
+
+public static class ContactEmailRules
+{
+    /// <summary>Vacío es válido (el correo es opcional); un texto que no es una dirección simple no lo es.</summary>
+    public static bool TryNormalize(string? raw, out string? email)
+    {
+        email = null;
+        var value = raw?.Trim();
+        if (string.IsNullOrEmpty(value)) return true;
+        if (value.Length is < 3 or > 254 || value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '<' or '>' or ',' or ';' or '"')) return false;
+        if (!MailAddress.TryCreate(value, out var address) || address.Address != value || !address.Host.Contains('.')) return false;
+        email = value;
+        return true;
+    }
+}
+
+public sealed record ReservationEmailData(string Name, string? Email, DateTimeOffset RequestedAt, int PartySize, string? TableName, string Notes, string RestaurantName, string? TimeZone = null);
+
+public static class ReservationEmails
+{
+    private static readonly System.Globalization.CultureInfo Spanish = new("es");
+
+    /// <summary>Texto del aviso según el estado nuevo de la reserva; null si ese estado no genera correo.</summary>
+    public static EmailMessage? Build(string status, ReservationEmailData data, TimeZoneInfo timeZone)
+    {
+        if (string.IsNullOrEmpty(data.Email)) return null;
+        var local = TimeZoneInfo.ConvertTime(data.RequestedAt, ValidZoneId(data.TimeZone) is { } id ? TimeZoneInfo.FindSystemTimeZoneById(id) : timeZone);
+        var when = local.ToString("dddd d 'de' MMMM 'de' yyyy, HH:mm", Spanish);
+        var restaurant = Clean(data.RestaurantName);
+        var details = $"Fecha y hora: {when}\nPersonas: {data.PartySize}" +
+            (string.IsNullOrWhiteSpace(data.TableName) ? "" : $"\nMesa: {data.TableName}") +
+            (string.IsNullOrWhiteSpace(data.Notes) ? "" : $"\nNotas: {data.Notes}");
+        var (subject, intro, outro) = status switch
+        {
+            "Confirmed" => ($"Reserva confirmada · {restaurant}", $"Tu reserva en {restaurant} está confirmada.", "Te esperamos. Si no puedes asistir, avísale al restaurante."),
+            "Declined" => ($"Reserva no aceptada · {restaurant}", $"Lo sentimos: {restaurant} no pudo aceptar tu reserva.", "Puedes intentar con otra fecha u hora."),
+            "Cancelled" => ($"Reserva cancelada · {restaurant}", $"Tu reserva en {restaurant} fue cancelada.", "Si necesitas otra, puedes hacerla de nuevo desde el menú del restaurante."),
+            _ => ("", "", "")
+        };
+        if (subject.Length == 0) return null;
+        return new EmailMessage(data.Email, subject, $"Hola {Clean(data.Name)},\n\n{intro}\n\n{details}\n\n{outro}\n\n— {restaurant}");
+    }
+
+    /// <summary>Devuelve el identificador IANA si el servidor lo reconoce; null en cualquier otro caso.</summary>
+    public static string? ValidZoneId(string? id)
+    {
+        var value = id?.Trim();
+        if (string.IsNullOrEmpty(value) || value.Length > 64) return null;
+        try { TimeZoneInfo.FindSystemTimeZoneById(value); return value; }
+        catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException) { return null; }
+    }
+
+    /// <summary>Evita saltos de línea en asuntos y cabeceras.</summary>
+    private static string Clean(string value) => string.Join(' ', value.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)).Trim();
+
+    /// <summary>Carga la reserva y encola el aviso; nunca lanza (el correo no debe romper la operación).</summary>
+    public static async Task NotifyAsync(NpgsqlConnection connection, Guid reservationId, string status, EmailQueue queue)
+    {
+        if (!queue.Settings.Enabled) return;
+        try
+        {
+            await using var command = new NpgsqlCommand("""
+                SELECT r.customer_name, r.contact_email, r.requested_at, r.party_size, t.name, r.notes,
+                       (SELECT name FROM restaurants WHERE id = r.restaurant_id), r.time_zone
+                FROM customer_reservations r LEFT JOIN dining_tables t ON t.id = r.table_id
+                WHERE r.id = @id
+                """, connection);
+            command.Parameters.AddWithValue("id", reservationId);
+            await using var reader = await command.ExecuteReaderAsync();
+            if (!await reader.ReadAsync() || reader.IsDBNull(1)) return;
+            var data = new ReservationEmailData(
+                reader.GetString(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2), reader.GetInt32(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4), reader.GetString(5), reader.IsDBNull(6) ? "el restaurante" : reader.GetString(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7));
+            var message = Build(status, data, queue.Settings.TimeZone);
+            if (message is not null) queue.Enqueue(message);
+        }
+        catch (Exception)
+        {
+            // Sin correo, la reserva igualmente queda registrada.
+        }
+    }
+}
+
 static class Audit
 {
     public static async Task WriteAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid actorId, string action, string entity, Guid entityId)
@@ -3054,13 +3256,13 @@ public sealed record CustomerLoginRequest(string? Email, string? Password);
 public sealed record CustomerLoginResponse(string Token, Guid AccountId, string Email, string Name, string Phone);
 public sealed record CustomerCreateOrderRequest(OrderType Type, string? DeliveryAddress, List<CreateOrderLineRequest>? Items);
 public sealed record CustomerRestaurantResponse(Guid Id, string Name, bool IsListedInDirectory);
-public sealed record CustomerReservationRequest(string? Name, string? Phone, DateTimeOffset RequestedAt, int PartySize, string? Notes, Guid? TableId = null);
+public sealed record CustomerReservationRequest(string? Name, string? Phone, DateTimeOffset RequestedAt, int PartySize, string? Notes, Guid? TableId = null, string? Email = null, string? TimeZone = null);
 public sealed record CustomerReservationStatusRequest(string Status);
-public sealed record StaffReservationRequest(string? Name, string? Phone, DateTimeOffset RequestedAt, int PartySize, string? Notes);
+public sealed record StaffReservationRequest(string? Name, string? Phone, DateTimeOffset RequestedAt, int PartySize, string? Notes, string? Email = null, string? TimeZone = null);
 public sealed record CustomerReservationResponse(
     Guid Id, Guid RestaurantId, Guid? CustomerIdentityId, string Name, string Phone,
     DateTimeOffset RequestedAt, int PartySize, string Notes, string Status, DateTimeOffset CreatedAt,
-    Guid? TableId = null, string? TableName = null, string? RestaurantName = null, string Source = "Customer");
+    Guid? TableId = null, string? TableName = null, string? RestaurantName = null, string Source = "Customer", string? ContactEmail = null);
 public sealed record PublicTableResponse(
     Guid Id, string Name, int Seats, int? X, int? Y, string Shape, Guid? RoomId, bool IsOccupied);
 public sealed record PublicFloorPlanResponse(List<FloorPlanObject> Objects, List<PublicTableResponse> Tables);

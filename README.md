@@ -59,6 +59,8 @@ Al migrar cuentas de cliente antiguas, solo se vinculan automáticamente las cue
 
 Si la API no está en `http://localhost:5080`, configura `VITE_API_URL` con su dirección base. Configura `CORS__Origins` con los orígenes de la PWA, separados por comas. En producción, usa HTTPS y un gestor seguro de secretos. Configura `VITE_CURRENCY` con el código ISO 4217 de la moneda del restaurante (por ejemplo, `LKR`, `EUR` o `USD`); el valor predeterminado es `USD`. Configura `Reports__TimeZone` con la zona horaria del restaurante (por ejemplo, `America/Bogota`) para que los informes diarios respeten su calendario local.
 
+**Correos de reservas (opcional).** Configura `Smtp__Host`, `Smtp__Port`, `Smtp__User`, `Smtp__Password`, `Smtp__From` (y, si quieres, `Smtp__FromName` y `Smtp__EnableSsl`) con los datos del servicio de correo que uses. Con eso, las reservas que dejan un correo (el invitado lo escribe, el personal lo anota o se usa el de la cuenta del cliente) reciben un aviso al confirmarse, rechazarse o cancelarse, con la hora en la zona horaria de quien reservó. Sin `Smtp__Host` no se envía nada y los formularios no piden el correo. Los envíos van por una cola en segundo plano: si el servidor de correo falla, la reserva se guarda igual y el error queda en el registro de la API. Para probar sin enviar nada real: `node scripts/smtp-sink.mjs` levanta un servidor SMTP falso en el puerto 1025.
+
 ## Despliegue en la nube
 
 - Prepara una base de datos PostgreSQL administrada, exige TLS en la cadena de conexión (por ejemplo, `SSL Mode=Require;Trust Server Certificate=false` cuando sea compatible) y guarda `ConnectionStrings__RestaurantDb` y `Jwt__Key` como secretos privados de la aplicación.
