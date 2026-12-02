@@ -48,6 +48,19 @@ public class CoreRulesTests
     }
 
     [Theory]
+    [InlineData(4.5709, -74.2973, true)]
+    [InlineData(-90d, 180d, true)]
+    [InlineData(90d, -180d, true)]
+    [InlineData(90.01d, 0d, false)]
+    [InlineData(0d, -180.01d, false)]
+    [InlineData(null, null, true)]
+    [InlineData(4.5d, null, false)]
+    public void GeoCoordinateRules_ValidatesCoordinatePairs(double? latitude, double? longitude, bool expected)
+    {
+        Assert.Equal(expected, GeoCoordinateRules.IsValidPair(latitude, longitude));
+    }
+
+    [Theory]
     [InlineData("cafe.admin", true)]
     [InlineData("cashier_1", true)]
     [InlineData("a", false)]
@@ -96,6 +109,23 @@ public class CoreRulesTests
     public void CustomerAccountRules_NormalizeEmailAddresses()
     {
         Assert.Equal("cliente@example.com", CustomerAccountRules.NormalizeEmail(" Cliente@Example.com "));
+    }
+
+    [Theory]
+    [InlineData("Bogotá", "Cundinamarca", "Colombia", true)]
+    [InlineData("Bogotá", "", "Colombia", true)]
+    [InlineData(" ", "", "Colombia", false)]
+    [InlineData("Bogotá", "", "", false)]
+    public void CustomerSearchAreaRules_RequiresCityAndCountry(string city, string department, string country, bool expected)
+    {
+        Assert.Equal(expected, CustomerSearchAreaRules.IsValid(city, department, country));
+    }
+
+    [Fact]
+    public void CustomerSearchAreaRules_NormalizesAndLimitsValues()
+    {
+        Assert.Equal("Bogotá", CustomerSearchAreaRules.Normalize(" Bogotá "));
+        Assert.False(CustomerSearchAreaRules.IsValid("Bogotá", new string('a', 121), "Colombia"));
     }
 
     [Theory]

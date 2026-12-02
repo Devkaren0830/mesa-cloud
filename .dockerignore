@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+**/node_modules/
+.env
+.env.*
+.git/
+frontend/
+graphify-out/
+scripts/
+backend/Restaurant.Api.Tests/

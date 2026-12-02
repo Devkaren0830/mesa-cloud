@@ -6,7 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 LIST=scripts/.test-restaurants
-set -a; . ./.env; set +a
+# ENV_FILE elige otra base (p. ej. ENV_FILE=.env.neon para la de Neon); por defecto, .env.
+set -a; . "${ENV_FILE:-./.env}"; set +a
 export PGPASSWORD="$(node -e 'const m=(process.env.ConnectionStrings__RestaurantDb||"").match(/Password=([^;]*)/i);process.stdout.write(m?m[1]:"")')"
 get() { node -e 'const m=(process.env.ConnectionStrings__RestaurantDb||"").match(new RegExp(process.argv[1]+"=([^;]*)","i"));process.stdout.write(m?m[1]:"")' "$1"; }
 export PGHOST="$(get Host)" PGPORT="$(get Port)" PGDATABASE="$(get Database)" PGUSER="$(get Username)"

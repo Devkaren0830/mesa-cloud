@@ -1,39 +1,951 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr'
+import { Capacitor } from '@capacitor/core'
+import { Geolocation } from '@capacitor/geolocation'
+import { MapContainer, Marker, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet'
+import { divIcon } from 'leaflet'
+import type { LatLngTuple } from 'leaflet'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5080'
 const toCents = (amount: number) => Math.round((amount + Number.EPSILON) * 100)
 const money = (amount: number) => new Intl.NumberFormat('es', { style: 'currency', currency: import.meta.env.VITE_CURRENCY || 'USD' }).format(toCents(amount) / 100)
 const localDateTimeInput = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+const DEFAULT_MAP_CENTER: LatLngTuple = [4.5709, -74.2973]
+const DELIVERY_PIN = divIcon({ className: 'location-map-pin delivery', html: '<span></span>', iconSize: [24, 32], iconAnchor: [12, 30] })
+const RESTAURANT_PIN = divIcon({ className: 'location-map-pin restaurant', html: '<span></span>', iconSize: [24, 32], iconAnchor: [12, 30] })
 
 type Role = 'Administrator' | 'Cashier' | 'Kitchen' | 'Manager' | 'Staff'
 type OrderType = 'DineIn' | 'Takeaway' | 'Delivery' | 'QuickSale'
 type Status = 'Pending' | 'Preparing' | 'Ready' | 'Served' | 'Completed' | 'Cancelled'
+type Coordinates = { latitude: number; longitude: number }
 type User = { token: string; username: string; role: Role; restaurantName: string; restaurantId: string; roleName?: string; permissions?: string[]; isPreview?: boolean }
 type RoleRecord = { id: string; name: string; systemKey: 'Administrator' | 'Manager' | 'Cashier' | 'Kitchen' | null; permissions: string[]; members: number }
 type StaffMember = { id: string; username: string; role: string; roleId: string | null; roleName: string; createdAt: string; isActive: boolean }
 type MenuItem = { id: string; name: string; description: string; price: number; imageUrl: string | null; isAvailable: boolean }
 type Category = { id: string; name: string; sortOrder: number; items: MenuItem[] }
-type DiningTable = { id: string; name: string; seats: number; isActive: boolean; isOccupied: boolean; isVisibleInFloorPlan: boolean; x: number | null; y: number | null; shape: 'round' | 'square'; roomId: string | null; isManuallyOccupied: boolean; hasActiveOrder: boolean; isReserved: boolean }
+type DiningTable = { id: string; name: string; seats: number; isActive: boolean; isOccupied: boolean; isVisibleInFloorPlan: boolean; x: number | null; y: number | null; shape: 'round' | 'square'; roomId: string | null; isManuallyOccupied: boolean; hasActiveOrder: boolean; isReserved: boolean; isReservationLocked?: boolean }
 type TablePlacement = { x: number; y: number; shape: 'round' | 'square'; roomId: string | null }
 type FloorShape = { id: string; kind: 'room' | 'wall' | 'rectangle' | 'circle' | 'triangle'; x: number; y: number; width: number; height: number; label: string | null; roomId: string | null; tableId?: string | null; seats?: number | null }
 type EditableFigureKind = Extract<FloorShape['kind'], 'rectangle' | 'circle' | 'triangle'>
 type MenuItemChanges = Partial<Pick<MenuItem, 'name' | 'description' | 'price' | 'imageUrl' | 'isAvailable'>> & { categoryId?: string }
 type OrderLine = { menuItemId: string; name: string; quantity: number; unitPrice: number; notes: string }
-type Order = { id: string; number: number; type: OrderType; tableId: string | null; status: Status; subtotal: number; discount: number; total: number; createdAt: string; items: OrderLine[]; customerName?: string | null; customerPhone?: string | null; fulfillmentDetails?: string; isPaid?: boolean; restaurantName?: string | null }
+type Order = { id: string; number: number; type: OrderType; tableId: string | null; status: Status; subtotal: number; discount: number; total: number; createdAt: string; items: OrderLine[]; customerName?: string | null; customerPhone?: string | null; fulfillmentDetails?: string; isPaid?: boolean; restaurantName?: string | null; deliveryLatitude?: number | null; deliveryLongitude?: number | null; restaurantLatitude?: number | null; restaurantLongitude?: number | null }
 type Customer = { id: string; name: string; phone: string; createdAt: string; orderCount: number; lastOrderAt: string | null }
-type PublicMenu = { restaurantName: string; categories: Category[] }
-type CustomerSession = { token: string; accountId: string; email: string; name: string; phone: string }
-type CustomerRestaurant = { id: string; name: string; isListedInDirectory: boolean }
-type PublicRestaurant = { id: string; name: string }
+type PublicMenu = { restaurantName: string; address: string; latitude: number | null; longitude: number | null; categories: Category[] }
+type CustomerSession = {
+  token: string
+  accountId: string
+  email: string
+  name: string
+  phone: string
+  city?: string | null
+  department?: string | null
+  country?: string | null
+}
+type CustomerRestaurant = { id: string; name: string; isListedInDirectory: boolean; address: string }
+type PublicRestaurant = { id: string; name: string; address: string }
 type CustomerReservation = { id: string; restaurantId: string; customerIdentityId: string | null; name: string; phone: string; requestedAt: string; partySize: number; notes: string; status: 'Pending' | 'Confirmed' | 'Declined' | 'Cancelled'; createdAt: string; tableId: string | null; tableName: string | null; restaurantName?: string | null; source?: 'Customer' | 'Staff'; contactEmail?: string | null }
-type PublicTable = { id: string; name: string; seats: number; x: number | null; y: number | null; shape: 'round' | 'square'; roomId: string | null; isOccupied: boolean }
+type PublicTable = { id: string; name: string; seats: number; x: number | null; y: number | null; shape: 'round' | 'square'; roomId: string | null; isOccupied: boolean; isReservedAtTime?: boolean; isReservationLocked?: boolean }
 type PublicFloorPlan = { objects: FloorShape[]; tables: PublicTable[] }
 const CUSTOMER_SESSION_KEY = 'mesa-customer-session'
 const PENDING_CUSTOMER_ORDER_PREFIX = 'mesa-pending-customer-order'
 type Report = { date: string; orders: number; revenue: number; discounts: number; cash: number; card: number }
 type CartLine = { item: MenuItem; quantity: number; notes: string }
 type PendingPayment = { id: string; number: number; method: 'Cash' | 'Card'; restaurantId: string }
+
+type PasswordInputProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'>
+
+function PasswordInput(props: PasswordInputProps) {
+  const [visible, setVisible] = useState(false)
+
+  return <span className="password-input">
+    <input {...props} type={visible ? 'text' : 'password'} />
+    <button
+      type="button"
+      className="password-visibility-toggle"
+      aria-label={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+      aria-pressed={visible}
+      onClick={() => setVisible(current => !current)}
+    >
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {visible
+          ? <><path d="M3 3l18 18" /><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" /><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c5.5 0 9 7 9 7a15.7 15.7 0 0 1-3.1 3.8" /><path d="M6.2 6.2C3.9 7.8 3 12 3 12s3.5 7 9 7a9.9 9.9 0 0 0 4-.8" /></>
+          : <><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.5" /></>}
+      </svg>
+    </button>
+  </span>
+}
+
+function MapViewport({ center, zoom, origin, value, expanded, focusCenter = false }: {
+  center: LatLngTuple
+  zoom: number
+  origin?: Coordinates | null
+  value: Coordinates | null
+  expanded: boolean
+  focusCenter?: boolean
+}) {
+  const map = useMap()
+  useEffect(() => {
+    if (!focusCenter && origin && value) {
+      map.fitBounds([
+        [origin.latitude, origin.longitude],
+        [value.latitude, value.longitude]
+      ], { padding: [24, 24], maxZoom: 15 })
+    } else {
+      map.setView(center, zoom)
+    }
+  }, [center[0], center[1], focusCenter, map, origin?.latitude, origin?.longitude, value?.latitude, value?.longitude, zoom])
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => map.invalidateSize({ pan: false }))
+    return () => window.cancelAnimationFrame(frame)
+  }, [expanded, map])
+  return null
+}
+
+function MapSelection({ onSelect }: { onSelect: (point: Coordinates) => void }) {
+  useMapEvents({
+    click(event) {
+      onSelect({ latitude: event.latlng.lat, longitude: event.latlng.lng })
+    }
+  })
+  return null
+}
+
+type AddressSearchResult = {
+  id: string
+  label: string
+  latitude: number
+  longitude: number
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function addressPart(properties: Record<string, unknown>, key: string): string | null {
+  const value = properties[key]
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function parsePhotonResults(payload: unknown): AddressSearchResult[] {
+  if (!isRecord(payload) || !Array.isArray(payload.features))
+    throw new Error('invalid-response')
+
+  return payload.features.flatMap((feature, index): AddressSearchResult[] => {
+    if (!isRecord(feature) || !isRecord(feature.geometry) || !isRecord(feature.properties))
+      return []
+    const coordinates = feature.geometry.coordinates
+    if (!Array.isArray(coordinates) || typeof coordinates[0] !== 'number' || typeof coordinates[1] !== 'number')
+      return []
+    const [longitude, latitude] = coordinates
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180)
+      return []
+
+    const properties = feature.properties
+    const street = addressPart(properties, 'street')
+    const houseNumber = addressPart(properties, 'housenumber')
+    const streetLine = [street, houseNumber].filter((part): part is string => Boolean(part)).join(' ')
+    const locality = addressPart(properties, 'city')
+      || addressPart(properties, 'town')
+      || addressPart(properties, 'village')
+      || addressPart(properties, 'district')
+    const parts = [
+      addressPart(properties, 'name'),
+      streetLine || null,
+      addressPart(properties, 'postcode'),
+      locality,
+      addressPart(properties, 'state'),
+      addressPart(properties, 'country')
+    ].filter((part): part is string => Boolean(part))
+    const uniqueParts = parts.filter((part, partIndex) =>
+      parts.findIndex(candidate => candidate.toLocaleLowerCase() === part.toLocaleLowerCase()) === partIndex)
+    if (uniqueParts.length === 0) return []
+
+    const id = [properties.osm_type, properties.osm_id].filter(Boolean).join('-') || `${latitude}-${longitude}-${index}`
+    return [{ id, label: uniqueParts.join(', '), latitude, longitude }]
+  })
+}
+
+async function searchAddresses(query: string, signal: AbortSignal): Promise<AddressSearchResult[]> {
+  const params = new URLSearchParams({ q: query, limit: '5' })
+  const response = await fetch(`https://photon.komoot.io/api/?${params}`, {
+    headers: { Accept: 'application/json' },
+    signal
+  })
+  if (response.status === 429) throw new Error('rate-limit')
+  if (!response.ok) throw new Error('service-unavailable')
+  return parsePhotonResults(await response.json())
+}
+
+type LocationArea = { country: string; department: string; city: string }
+type LocationOptionLevel = 'country' | 'department' | 'city'
+type CountryCatalogEntry = { name: string }
+
+let countryCatalogPromise: Promise<CountryCatalogEntry[]> | null = null
+const departmentCatalogs = new Map<string, Promise<string[]>>()
+const cityCatalogs = new Map<string, Promise<string[]>>()
+
+function normalizeLocationOption(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim()
+}
+
+async function countriesNowData(path: string): Promise<unknown> {
+  const response = await fetch(`https://countriesnow.space/api/v0.1/${path}`, {
+    headers: { Accept: 'application/json' }
+  })
+  if (!response.ok) throw new Error('location-catalog-unavailable')
+  const payload: unknown = await response.json()
+  if (!isRecord(payload) || payload.error !== false || !('data' in payload))
+    throw new Error('location-catalog-invalid')
+  return payload.data
+}
+
+function loadCountryCatalog(): Promise<CountryCatalogEntry[]> {
+  if (!countryCatalogPromise) {
+    countryCatalogPromise = countriesNowData('countries')
+      .then(data => {
+        if (!Array.isArray(data)) throw new Error('location-catalog-invalid')
+        return data.flatMap((entry): CountryCatalogEntry[] => {
+          if (!isRecord(entry) || typeof entry.country !== 'string') return []
+          return [{ name: entry.country }]
+        })
+      })
+      .catch(error => {
+        countryCatalogPromise = null
+        throw error
+      })
+  }
+  return countryCatalogPromise
+}
+
+function loadDepartmentCatalog(country: string): Promise<string[]> {
+  const key = normalizeLocationOption(country)
+  let catalog = departmentCatalogs.get(key)
+  if (!catalog) {
+    const params = new URLSearchParams({ country })
+    catalog = countriesNowData(`countries/states/q?${params}`)
+      .then(data => {
+        if (!isRecord(data) || !Array.isArray(data.states))
+          throw new Error('location-catalog-invalid')
+        return data.states.flatMap((entry): string[] =>
+          isRecord(entry) && typeof entry.name === 'string' ? [entry.name] : [])
+      })
+      .catch(error => {
+        departmentCatalogs.delete(key)
+        throw error
+      })
+    departmentCatalogs.set(key, catalog)
+  }
+  return catalog
+}
+
+function loadCityCatalog(country: string, department: string): Promise<string[]> {
+  const key = `${normalizeLocationOption(country)}|${normalizeLocationOption(department)}`
+  let catalog = cityCatalogs.get(key)
+  if (!catalog) {
+    const params = new URLSearchParams(department ? { country, state: department } : { country })
+    const endpoint = department ? 'countries/state/cities/q' : 'countries/cities/q'
+    catalog = countriesNowData(`${endpoint}?${params}`)
+      .then(data => {
+        if (!Array.isArray(data) || !data.every(city => typeof city === 'string'))
+          throw new Error('location-catalog-invalid')
+        return data
+      })
+      .catch(error => {
+        cityCatalogs.delete(key)
+        throw error
+      })
+    cityCatalogs.set(key, catalog)
+  }
+  return catalog
+}
+
+function displayDepartmentName(name: string) {
+  return name.replace(/\s+Department$/i, '').trim()
+}
+
+function filterLocationOptions(options: string[], query: string) {
+  const normalizedQuery = normalizeLocationOption(query)
+  return options.filter((option, index) =>
+    options.findIndex(candidate => normalizeLocationOption(candidate) === normalizeLocationOption(option)) === index
+  ).filter(option => !normalizedQuery || normalizeLocationOption(option).includes(normalizedQuery))
+}
+
+async function searchLocationOptions(
+  query: string,
+  level: LocationOptionLevel,
+  context: { country: string; department: string }
+): Promise<string[]> {
+  if (level === 'country') {
+    const countries = await loadCountryCatalog()
+    return filterLocationOptions(countries.map(country => country.name), query)
+  }
+
+  const country = context.country.trim()
+  if (!country) return []
+  if (level === 'department') {
+    const departments = await loadDepartmentCatalog(country)
+    return filterLocationOptions(departments.map(displayDepartmentName), query)
+  }
+
+  const department = context.department.trim()
+  if (!department) {
+    const cities = await loadCityCatalog(country, '')
+    return filterLocationOptions(cities, query)
+  }
+
+  const departments = await loadDepartmentCatalog(country)
+  const matchingDepartment = departments.find(name =>
+    normalizeLocationOption(displayDepartmentName(name)) === normalizeLocationOption(department))
+  if (!matchingDepartment) return []
+  const cities = await loadCityCatalog(country, matchingDepartment)
+  return filterLocationOptions(cities, query)
+}
+
+async function getCurrentDevicePosition() {
+  if (Capacitor.isNativePlatform()) {
+    let permission = await Geolocation.checkPermissions()
+    if (permission.coarseLocation !== 'granted' && permission.location !== 'granted')
+      permission = await Geolocation.requestPermissions({ permissions: ['coarseLocation'] })
+    if (permission.coarseLocation !== 'granted' && permission.location !== 'granted')
+      throw new Error('permission denied')
+  }
+  return Geolocation.getCurrentPosition({
+    enableHighAccuracy: false,
+    timeout: 20_000,
+    maximumAge: 60_000
+  })
+}
+
+async function reverseGeocodeArea(point: Coordinates): Promise<LocationArea | null> {
+  const params = new URLSearchParams({
+    lon: String(point.longitude),
+    lat: String(point.latitude),
+    limit: '5'
+  })
+  const response = await fetch(`https://photon.komoot.io/reverse?${params}`, {
+    headers: { Accept: 'application/json' }
+  })
+  if (response.status === 429) throw new Error('rate-limit')
+  if (!response.ok) throw new Error('service-unavailable')
+  const payload: unknown = await response.json()
+  if (!isRecord(payload) || !Array.isArray(payload.features))
+    throw new Error('invalid-response')
+
+  const areas = payload.features.flatMap((feature): LocationArea[] => {
+    if (!isRecord(feature) || !isRecord(feature.properties)) return []
+    const properties = feature.properties
+    const type = addressPart(properties, 'type')?.toLowerCase() || ''
+    const osmValue = addressPart(properties, 'osm_value')?.toLowerCase() || ''
+    const city = addressPart(properties, 'city')
+      || addressPart(properties, 'town')
+      || addressPart(properties, 'village')
+      || addressPart(properties, 'municipality')
+      || (['city', 'town', 'village', 'municipality', 'locality']
+        .some(value => type === value || osmValue === value)
+        ? addressPart(properties, 'name')
+        : null)
+    const country = addressPart(properties, 'country')
+    if (!city || !country) return []
+    return [{
+      city,
+      department: addressPart(properties, 'state')
+        || addressPart(properties, 'province')
+        || addressPart(properties, 'region')
+        || '',
+      country
+    }]
+  })
+  return areas[0] || null
+}
+
+function LocationAreaAutocomplete({ label, level, value, context, onChange, required = false, disabled = false }: {
+  label: string
+  level: LocationOptionLevel
+  value: string
+  context: { country: string; department: string }
+  onChange: (value: string) => void
+  required?: boolean
+  disabled?: boolean
+}) {
+  const inputId = useId()
+  const listId = `${inputId}-options`
+  const [options, setOptions] = useState<string[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [open, setOpen] = useState(false)
+  const [focused, setFocused] = useState(false)
+
+  useEffect(() => {
+    const query = value.trim()
+    if (disabled || !focused) {
+      setOptions([])
+      setLoading(false)
+      setError('')
+      return
+    }
+
+    const controller = new AbortController()
+    setLoading(false)
+    const debounce = window.setTimeout(() => {
+      setLoading(true)
+      setError('')
+      void searchLocationOptions(query, level, context)
+        .then(results => {
+          if (!controller.signal.aborted) {
+            setOptions(results)
+            setOpen(true)
+          }
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return
+          setOptions([])
+          setError('No se pudieron cargar las opciones. Puedes escribir el nombre manualmente.')
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false)
+        })
+    }, query.length < 2 ? 0 : 350)
+
+    return () => {
+      window.clearTimeout(debounce)
+      controller.abort()
+    }
+  }, [context.country, context.department, disabled, focused, level, value])
+
+  return <div className="location-area-autocomplete">
+    <label htmlFor={inputId}>{label}</label>
+    <input
+      id={inputId}
+      value={value}
+      maxLength={120}
+      required={required}
+      disabled={disabled}
+      autoComplete="off"
+      role="combobox"
+      aria-autocomplete="list"
+      aria-haspopup="listbox"
+      aria-expanded={open && options.length > 0}
+      aria-controls={listId}
+      aria-busy={loading}
+      onFocus={() => {
+        setFocused(true)
+        setOpen(true)
+      }}
+      onBlur={event => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.parentElement?.contains(event.relatedTarget))
+          return
+        window.setTimeout(() => {
+          setFocused(false)
+          setOpen(false)
+        }, 120)
+      }}
+      onChange={event => {
+        setOptions([])
+        setError('')
+        setLoading(false)
+        setFocused(true)
+        onChange(event.target.value)
+        setOpen(true)
+      }}
+    />
+    {loading && <small aria-live="polite">Buscando sugerencias…</small>}
+    {error && <small role="alert">{error}</small>}
+    {open && options.length > 0 && <ul id={listId} className="location-area-options" role="listbox">
+      {options.map(option => <li key={option}>
+        <button type="button" role="option" onClick={() => {
+          setFocused(false)
+          onChange(option)
+          setOptions([])
+          setOpen(false)
+        }}>{option}</button>
+      </li>)}
+    </ul>}
+  </div>
+}
+
+function LocationAreaFields({ value, onChange, className = '' }: {
+  value: LocationArea
+  onChange: (value: LocationArea) => void
+  className?: string
+}) {
+  return <div className={`location-area-fields ${className}`}>
+    <LocationAreaAutocomplete
+      label="País"
+      level="country"
+      value={value.country}
+      context={{ country: '', department: '' }}
+      required
+      onChange={country => onChange({ country, department: '', city: '' })}
+    />
+    <LocationAreaAutocomplete
+      label="Departamento/estado"
+      level="department"
+      value={value.department}
+      context={{ country: value.country, department: '' }}
+      disabled={!value.country.trim()}
+      onChange={department => onChange({ ...value, department, city: '' })}
+    />
+    <LocationAreaAutocomplete
+      label="Ciudad"
+      level="city"
+      value={value.city}
+      context={{ country: value.country, department: value.department }}
+      disabled={!value.country.trim()}
+      required
+      onChange={city => onChange({ ...value, city })}
+    />
+  </div>
+}
+
+function LocationMap({
+  value, origin, onChange, valueKind = 'delivery',
+  searchAreaCity, searchAreaDepartment, searchAreaCountry, requireSearchArea = false,
+  detectionRequest = 0, onSearchAreaSave
+}: {
+  value: Coordinates | null
+  origin?: Coordinates | null
+  onChange?: (point: Coordinates) => void
+  valueKind?: 'delivery' | 'restaurant'
+  searchAreaCity?: string | null
+  searchAreaDepartment?: string | null
+  searchAreaCountry?: string | null
+  requireSearchArea?: boolean
+  detectionRequest?: number
+  onSearchAreaSave?: (area: LocationArea) => Promise<void>
+}) {
+  const [searchAreaPoint, setSearchAreaPoint] = useState<Coordinates | null>(null)
+  const [searchAreaZoom, setSearchAreaZoom] = useState<number | null>(null)
+  const centerPoint = searchAreaPoint || value || origin
+  const center: LatLngTuple = centerPoint ? [centerPoint.latitude, centerPoint.longitude] : DEFAULT_MAP_CENTER
+  const zoom = searchAreaPoint ? searchAreaZoom ?? 12 : centerPoint ? 15 : 5
+  const valueIcon = valueKind === 'restaurant' ? RESTAURANT_PIN : DELIVERY_PIN
+  const valueLabel = valueKind === 'restaurant' ? 'Restaurante' : 'Entrega'
+  const addressInputId = useId()
+  const addressResultsId = `${addressInputId}-results`
+  const [locating, setLocating] = useState(false)
+  const [locationError, setLocationError] = useState('')
+  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(null)
+  const [mapExpanded, setMapExpanded] = useState(false)
+  const [addressQuery, setAddressQuery] = useState('')
+  const [addressResults, setAddressResults] = useState<AddressSearchResult[]>([])
+  const [searchingAddress, setSearchingAddress] = useState(false)
+  const [addressError, setAddressError] = useState('')
+  const [searchCity, setSearchCity] = useState(searchAreaCity || '')
+  const [searchDepartment, setSearchDepartment] = useState(searchAreaDepartment || '')
+  const [searchCountry, setSearchCountry] = useState(searchAreaCountry || '')
+  const [detectingSearchArea, setDetectingSearchArea] = useState(false)
+  const [searchAreaConfirmed, setSearchAreaConfirmed] = useState(
+    !requireSearchArea || Boolean(searchAreaCity?.trim() && searchAreaCountry?.trim())
+  )
+  const [searchAreaEditorOpen, setSearchAreaEditorOpen] = useState(
+    requireSearchArea && !(searchAreaCity?.trim() && searchAreaCountry?.trim())
+  )
+  const [savingSearchArea, setSavingSearchArea] = useState(false)
+  const searchAreaManuallyEdited = useRef(false)
+  const deliveryLocationManuallySelected = useRef(false)
+  const searchAreaReady = !requireSearchArea ||
+    (searchAreaConfirmed && Boolean(searchCity.trim() && searchCountry.trim()))
+  const handlePointChange = useCallback((point: Coordinates) => {
+    setLocationAccuracy(null)
+    setSearchAreaPoint(null)
+    setSearchAreaZoom(null)
+    deliveryLocationManuallySelected.current = true
+    onChange?.(point)
+  }, [onChange])
+
+  useEffect(() => {
+    if (!mapExpanded) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMapExpanded(false)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [mapExpanded])
+
+  useEffect(() => {
+    if (searchAreaCity?.trim() && searchAreaCountry?.trim()) {
+      setSearchCity(searchAreaCity)
+      setSearchDepartment(searchAreaDepartment || '')
+      setSearchCountry(searchAreaCountry)
+      setSearchAreaConfirmed(true)
+      setSearchAreaEditorOpen(false)
+    } else if (requireSearchArea) {
+      setSearchAreaConfirmed(false)
+      setSearchAreaEditorOpen(true)
+    }
+  }, [searchAreaCity, searchAreaDepartment, searchAreaCountry, requireSearchArea])
+
+  useEffect(() => {
+    if (!requireSearchArea) return
+    let cancelled = false
+    searchAreaManuallyEdited.current = false
+    deliveryLocationManuallySelected.current = false
+    setDetectingSearchArea(true)
+
+    void (async () => {
+      let devicePoint: Coordinates | null = null
+      let deviceAccuracy: number | null = null
+      try {
+        const position = await getCurrentDevicePosition()
+        if (cancelled) return
+        devicePoint = { latitude: position.coords.latitude, longitude: position.coords.longitude }
+        deviceAccuracy = position.coords.accuracy
+        if (!deliveryLocationManuallySelected.current) {
+          onChange?.(devicePoint)
+          setLocationAccuracy(deviceAccuracy)
+          setSearchAreaPoint(devicePoint)
+          setSearchAreaZoom(15)
+        }
+      } catch {
+        devicePoint = null
+      }
+      if (cancelled) return
+
+      const candidates = [
+        ...(devicePoint ? [{ point: devicePoint, source: 'device' as const }] : []),
+        ...(!devicePoint && !searchAreaCity?.trim() && !searchAreaCountry?.trim() && origin
+          ? [{ point: origin, source: 'restaurant' as const }]
+          : [])
+      ]
+      let geocodingFailed = false
+      for (const candidate of candidates) {
+        try {
+          const area = await reverseGeocodeArea(candidate.point)
+          if (cancelled) return
+          if (searchAreaManuallyEdited.current || deliveryLocationManuallySelected.current) return
+          if (!area) continue
+          setSearchCity(area.city)
+          setSearchDepartment(area.department)
+          setSearchCountry(area.country)
+          if (candidate.source === 'restaurant') {
+            setSearchAreaPoint(candidate.point)
+            setSearchAreaZoom(12)
+          }
+          setSearchAreaConfirmed(true)
+          setAddressError(candidate.source === 'restaurant'
+            ? 'No detectamos tu ubicación; usamos la zona del restaurante. Puedes cambiarla.'
+            : '')
+          setLocationError('')
+          return
+        } catch {
+          geocodingFailed = true
+        }
+      }
+      if (!cancelled && !searchAreaManuallyEdited.current && !deliveryLocationManuallySelected.current) {
+        setLocationError(searchAreaCity?.trim() && searchAreaCountry?.trim()
+          ? geocodingFailed
+            ? 'Detectamos el punto, pero no pudimos actualizar la zona; se conserva la de tu perfil.'
+            : 'No pudimos actualizar la zona; se conserva la de tu perfil.'
+          : geocodingFailed
+            ? 'No pudimos determinar la ciudad automáticamente. Indícala o habilita la ubicación.'
+            : 'No pudimos detectar tu ciudad. Indícala en los campos para buscar direcciones.')
+      }
+    })()
+      .catch(() => {
+        if (!cancelled && !searchAreaManuallyEdited.current)
+          setLocationError('No pudimos detectar tu ubicación. Indica tu ciudad y país para continuar.')
+      })
+      .finally(() => {
+        if (!cancelled) setDetectingSearchArea(false)
+      })
+    return () => { cancelled = true }
+  }, [detectionRequest, onChange, origin?.latitude, origin?.longitude, requireSearchArea])
+
+  useEffect(() => {
+    const query = addressQuery.trim()
+    setSearchingAddress(false)
+    if (query.length < 3 || !searchAreaReady) {
+      setAddressResults([])
+      return
+    }
+
+    const controller = new AbortController()
+    const debounce = window.setTimeout(() => {
+      setSearchingAddress(true)
+      const fullQuery = requireSearchArea
+        ? [query, searchCity.trim(), searchDepartment.trim(), searchCountry.trim()].filter(Boolean).join(', ')
+        : query
+      void searchAddresses(fullQuery, controller.signal)
+        .then(results => {
+          if (controller.signal.aborted) return
+          setAddressResults(results)
+          if (results.length === 0) {
+            setAddressError(requireSearchArea
+              ? `No encontramos esa dirección en ${[searchCity, searchDepartment, searchCountry].filter(Boolean).join(', ')}. Revisa la ciudad o el país.`
+              : 'No encontramos esa dirección. Prueba agregando la ciudad.')
+            if (requireSearchArea) {
+              setSearchAreaConfirmed(false)
+              setSearchAreaEditorOpen(true)
+            }
+          }
+        })
+        .catch(reason => {
+          if (controller.signal.aborted) return
+          const message = reason instanceof Error ? reason.message : ''
+          setAddressError(message === 'rate-limit'
+            ? 'El buscador está ocupado. Espera un momento e inténtalo de nuevo.'
+            : 'No se pudieron cargar sugerencias. Revisa tu conexión e inténtalo de nuevo.')
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearchingAddress(false)
+        })
+    }, 500)
+    return () => {
+      window.clearTimeout(debounce)
+      controller.abort()
+    }
+  }, [addressQuery, requireSearchArea, searchAreaReady, searchCity, searchDepartment, searchCountry])
+
+  function selectAddress(result: AddressSearchResult) {
+    handlePointChange({ latitude: result.latitude, longitude: result.longitude })
+    setAddressQuery('')
+    setAddressResults([])
+    setAddressError('')
+    setLocationError('')
+  }
+
+  async function saveSearchArea() {
+    const city = searchCity.trim()
+    const department = searchDepartment.trim()
+    const country = searchCountry.trim()
+    if (!city || city.length > 120 || department.length > 120 || !country || country.length > 120) {
+      setAddressError('La ciudad y el país son obligatorios; cada dato puede tener hasta 120 caracteres.')
+      return
+    }
+
+    setSavingSearchArea(true)
+    setAddressError('')
+    try {
+      await onSearchAreaSave?.({ city, department, country })
+      let areaPoint: Coordinates | null = null
+      let areaLookupMessage = ''
+      try {
+        const [result] = await searchAddresses(
+          [city, department, country].filter(Boolean).join(', '),
+          new AbortController().signal
+        )
+        if (result)
+          areaPoint = { latitude: result.latitude, longitude: result.longitude }
+        else
+          areaLookupMessage = 'Guardamos la zona, pero no encontramos su centro. Busca una dirección o marca el punto en el mapa.'
+      } catch (reason) {
+        areaLookupMessage = reason instanceof Error && reason.message === 'rate-limit'
+          ? 'Guardamos la zona, pero el buscador está ocupado. Busca una dirección o marca el punto en el mapa.'
+          : 'Guardamos la zona, pero no pudimos ubicar su centro. Busca una dirección o marca el punto en el mapa.'
+      }
+      setSearchAreaPoint(areaPoint)
+      setSearchAreaZoom(areaPoint ? 12 : null)
+      setSearchCity(city)
+      setSearchDepartment(department)
+      setSearchCountry(country)
+      setSearchAreaConfirmed(true)
+      setSearchAreaEditorOpen(false)
+      setAddressQuery('')
+      setAddressError(areaLookupMessage)
+    } catch (reason) {
+      setAddressError(reason instanceof Error ? reason.message : 'No se pudo guardar la ciudad y el país.')
+    } finally {
+      setSavingSearchArea(false)
+    }
+  }
+
+  async function useCurrentLocation() {
+    setLocating(true)
+    setLocationError('')
+    try {
+      const position = await getCurrentDevicePosition()
+      handlePointChange({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude
+      })
+      setLocationAccuracy(position.coords.accuracy)
+    } catch (reason) {
+      const code = typeof reason === 'object' && reason !== null && 'code' in reason
+        ? String(reason.code)
+        : ''
+      const message = reason instanceof Error ? reason.message.toLowerCase() : ''
+      setLocationError(code === 'OS-PLUG-GLOC-0003' || message.includes('permission') || message.includes('denied')
+        ? 'No se concedió el permiso de ubicación. Puedes activarlo en los ajustes del dispositivo.'
+        : code === 'OS-PLUG-GLOC-0007' || code === 'OS-PLUG-GLOC-0009' || message.includes('not enabled')
+          ? 'Activa la ubicación del dispositivo e inténtalo de nuevo.'
+          : code === 'OS-PLUG-GLOC-0010' || message.includes('timeout')
+            ? 'No se detectó la ubicación a tiempo. Inténtalo otra vez en un lugar con mejor señal.'
+            : 'No se pudo detectar la ubicación. Revisa los permisos y la configuración del dispositivo.')
+    } finally {
+      setLocating(false)
+    }
+  }
+
+  const mapContent = <div
+    className={`location-map${mapExpanded ? ' location-map-fullscreen' : ''}`}
+    role={mapExpanded ? 'dialog' : undefined}
+    aria-modal={mapExpanded || undefined}
+    aria-label={mapExpanded ? 'Mapa a pantalla completa' : undefined}
+  >
+    <div className="location-map-toolbar">
+      {onChange && <div className="location-map-controls">
+        {requireSearchArea && (searchAreaEditorOpen
+          ? <div className="location-map-area-editor">
+              <strong>¿En qué país, departamento y ciudad buscas?</strong>
+              {detectingSearchArea && <small aria-live="polite">Detectando tu ubicación para completar la zona…</small>}
+              <LocationAreaFields
+                className="location-map-area-fields"
+                value={{ country: searchCountry, department: searchDepartment, city: searchCity }}
+                onChange={area => {
+                  searchAreaManuallyEdited.current = true
+                  setSearchCity(area.city)
+                  setSearchDepartment(area.department)
+                  setSearchCountry(area.country)
+                  setSearchAreaConfirmed(false)
+                  setAddressError('')
+                }}
+              />
+              <button
+                className="button secondary"
+                type="button"
+                disabled={savingSearchArea || !searchCity.trim() || !searchCountry.trim()}
+                onClick={() => void saveSearchArea()}
+              >{savingSearchArea ? 'Guardando…' : 'Usar esta ubicación'}</button>
+            </div>
+          : <div className="location-map-area-summary">
+              <span>{detectingSearchArea
+                ? 'Detectando tu ubicación actual…'
+                : `Buscando en ${[searchCity, searchDepartment, searchCountry].filter(Boolean).join(', ')}`}</span>
+              <button type="button" className="text-button" onClick={() => {
+                setSearchAreaEditorOpen(true)
+                setSearchAreaConfirmed(false)
+                setAddressQuery('')
+                setAddressError('')
+              }}>Cambiar</button>
+            </div>)}
+        <div className="location-map-search">
+          <label htmlFor={addressInputId}>Buscar una dirección</label>
+          <input
+            id={addressInputId}
+            type="search"
+            autoComplete="street-address"
+            placeholder={searchAreaReady ? 'Escribe una calle o lugar' : 'Primero indica ciudad y país'}
+            value={addressQuery}
+            disabled={!searchAreaReady}
+            aria-autocomplete="list"
+            aria-expanded={addressResults.length > 0}
+            aria-controls={addressResultsId}
+            aria-busy={searchingAddress}
+            onChange={event => {
+              setAddressQuery(event.target.value)
+              setAddressResults([])
+              setAddressError('')
+            }}
+          />
+          <small>{searchAreaReady
+            ? `Al escribir, Photon busca en ${requireSearchArea ? [searchCity, searchDepartment, searchCountry].filter(Boolean).join(', ') : 'OpenStreetMap'}.`
+            : 'Indica una ciudad y un país para ver sugerencias cercanas.'}</small>
+          {searchingAddress && <span className="location-map-search-status" aria-live="polite">Buscando sugerencias…</span>}
+          {addressResults.length > 0 && <ul id={addressResultsId} className="location-map-search-results" role="listbox">
+            {addressResults.map(result => <li key={result.id}>
+              <button type="button" role="option" onClick={() => selectAddress(result)}>{result.label}</button>
+            </li>)}
+          </ul>}
+          {addressError && <p className="location-map-error" role="alert">{addressError}</p>}
+        </div>
+        <button className="button secondary" type="button" disabled={locating || !searchAreaReady} onClick={() => void useCurrentLocation()}>
+          {locating ? 'Buscando ubicación…' : 'Usar mi ubicación actual'}
+        </button>
+        {locationError && <p className="location-map-error" role="alert">{locationError}</p>}
+      </div>}
+      <button
+        className="button secondary location-map-expand"
+        type="button"
+        aria-label={mapExpanded ? 'Cerrar mapa a pantalla completa' : 'Ampliar mapa a pantalla completa'}
+        aria-expanded={mapExpanded}
+        onClick={() => setMapExpanded(current => !current)}
+      >{mapExpanded ? 'Cerrar mapa' : 'Ampliar mapa'}</button>
+    </div>
+    <MapContainer center={center} zoom={zoom} scrollWheelZoom className="location-map-canvas">
+      <MapViewport
+        center={center}
+        zoom={zoom}
+        origin={origin}
+        value={value}
+        expanded={mapExpanded}
+        focusCenter={searchAreaPoint != null}
+      />
+      <TileLayer
+        attribution="&copy; OpenStreetMap contributors"
+        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+      />
+      {origin && <Marker position={[origin.latitude, origin.longitude]} icon={RESTAURANT_PIN}><Tooltip>Restaurante</Tooltip></Marker>}
+      {value && <Marker
+        position={[value.latitude, value.longitude]}
+        icon={valueIcon}
+        draggable={Boolean(onChange && searchAreaReady)}
+        eventHandlers={onChange && searchAreaReady ? {
+          dragend(event) {
+            const point = event.target.getLatLng()
+            handlePointChange({ latitude: point.lat, longitude: point.lng })
+          }
+        } : undefined}
+      ><Tooltip>{valueLabel}</Tooltip></Marker>}
+      {onChange && searchAreaReady && <MapSelection onSelect={handlePointChange} />}
+    </MapContainer>
+    <p>{onChange
+      ? !searchAreaReady
+        ? 'Primero indica y confirma tu país y ciudad para seleccionar una ubicación.'
+        : value ? 'Toca el mapa o arrastra el marcador para ajustar la ubicación.' : 'Toca el mapa para marcar la ubicación.'
+      : 'Mapa de ubicación del restaurante y destino de entrega.'}</p>
+    {value && <small>
+      Coordenadas: {value.latitude.toFixed(5)}, {value.longitude.toFixed(5)}
+      {locationAccuracy != null ? ` · Precisión aproximada: ±${Math.round(locationAccuracy)} m` : ''}
+    </small>}
+  </div>
+
+  return mapExpanded ? createPortal(mapContent, document.body) : mapContent
+}
+
+function OrderTracking({ order }: { order: Order }) {
+  const cancelled = order.status === 'Cancelled'
+  const completed = order.status === 'Completed'
+  const activeIndex = cancelled ? -1 : ({ Pending: 0, Preparing: 1, Ready: 2, Served: 3, Completed: 3, Cancelled: -1 } as const)[order.status]
+  const steps = [
+    { label: 'Confirmado', icon: '1' },
+    { label: 'Preparando', icon: '2' },
+    { label: 'Listo', icon: '3' },
+    { label: order.type === 'Delivery' ? 'En camino' : 'Entregado', icon: '4' }
+  ]
+
+  return <div className={`order-tracking ${cancelled ? 'cancelled' : ''}`}>
+    {cancelled ? <p className="order-tracking-cancelled">Este pedido fue cancelado.</p> : <>
+      <div className="order-tracking-steps" aria-label={`Estado del pedido: ${statusLabels[order.status]}`}>
+        {steps.map((step, index) => <div
+          key={step.label}
+          className={`order-tracking-step ${index < activeIndex ? 'done' : index === activeIndex ? 'active' : ''}`}
+        >
+          <span>{index < activeIndex ? '✓' : step.icon}</span>
+          <small>{step.label}</small>
+        </div>)}
+      </div>
+      {completed && order.type === 'Delivery' && <p className="order-tracking-complete">Pedido entregado.</p>}
+    </>}
+    {order.type === 'Delivery' && order.fulfillmentDetails && <div className="order-delivery-map">
+      <div className="order-delivery-map-address"><span aria-hidden="true">📍</span><div><small>Dirección de entrega</small><strong>{order.fulfillmentDetails}</strong></div></div>
+      {order.deliveryLatitude != null && order.deliveryLongitude != null
+        ? <LocationMap
+            value={{ latitude: order.deliveryLatitude, longitude: order.deliveryLongitude }}
+            origin={order.restaurantLatitude != null && order.restaurantLongitude != null
+              ? { latitude: order.restaurantLatitude, longitude: order.restaurantLongitude }
+              : null}
+          />
+        : <p className="order-map-unavailable">Este pedido no tiene un punto de entrega guardado en el mapa.</p>}
+    </div>}
+  </div>
+}
 
 const PERMISSION_GROUPS: { title: string; items: { key: string; label: string; hint?: string }[] }[] = [
   { title: 'Ventas', items: [
@@ -436,6 +1348,7 @@ function App() {
     connection.on('MenuChanged', refreshWorkspace)
     connection.on('TablesChanged', refreshWorkspace)
     connection.on('TableChanged', refreshWorkspace)
+    connection.on('TableLockChanged', refreshWorkspace)
     connection.on('ReservationsChanged', () => setReservationsTick(value => value + 1))
     connection.on('OrdersChanged', () => {
       if (canKitchen || canPos)
@@ -562,8 +1475,12 @@ function App() {
       setPendingPayment(pending)
       sessionStorage.setItem('mesa-pending-payment', JSON.stringify(pending))
       setCart([])
+      setOrderType('QuickSale')
+      setDiscountType('Fixed')
       setDiscountValue(0)
       setTableId('')
+      setPaymentMethod('Cash')
+      setMessage(`Pedido n.º ${order.number} creado correctamente.`)
       await recordPayment(pending)
     } catch (reason) {
       setError(reason instanceof Error ? translateError(reason.message) : 'No se pudo completar el pedido.')
@@ -653,7 +1570,7 @@ function App() {
           <p className="muted">{authMode === 'login' ? 'Entra y pongamos todo en marcha.' : 'Crea el espacio de tu restaurante y la cuenta de administrador.'}</p>
           {authMode === 'register' && <label>Nombre del restaurante<input autoComplete="organization" value={restaurantName} onChange={event => setRestaurantName(event.target.value)} maxLength={120} required /></label>}
           <label>Nombre de usuario<input autoComplete="username" value={loginName} onChange={event => setLoginName(event.target.value)} minLength={authMode === 'register' ? 3 : undefined} maxLength={80} pattern={authMode === 'register' ? '[A-Za-z0-9._\\x2d]+' : undefined} title={authMode === 'register' ? 'Usa entre 3 y 80 letras, números, puntos, guiones o guiones bajos.' : undefined} required /></label>
-          <label>Contraseña<input type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={loginPassword} onChange={event => setLoginPassword(event.target.value)} minLength={authMode === 'register' ? 12 : undefined} maxLength={256} required /></label>
+          <label>Contraseña<PasswordInput autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={loginPassword} onChange={event => setLoginPassword(event.target.value)} minLength={authMode === 'register' ? 12 : undefined} maxLength={256} required /></label>
           {authMode === 'register' && <p className="password-hint">Usa al menos 12 caracteres. Esta cuenta será la administradora del restaurante.</p>}
           {loginError && <div className="alert error">{loginError}</div>}
           <button className="button primary full" type="submit">{authMode === 'login' ? 'Iniciar sesión' : 'Crear restaurante'} <span>→</span></button>
@@ -770,7 +1687,7 @@ function App() {
           {orders.filter(order => order.customerName).map(order => <article className="customer-order-card" key={order.id}>
             <div className="customer-order-heading"><div><strong>Pedido n.º {order.number} · {orderTypeLabels[order.type]}</strong><span>{order.customerName} · {order.customerPhone}</span></div><b>{money(order.total)}</b></div>
             <p>{order.items.map(item => `${item.quantity}× ${item.name}`).join(' · ')}</p>
-            {order.fulfillmentDetails && <small>Entrega: {order.fulfillmentDetails}</small>}
+            <OrderTracking order={order} />
             <div><span className="status-pill">{statusLabels[order.status]} · {order.isPaid ? 'Pagado' : 'Pendiente de pago'}</span>
               {!order.isPaid && <button className="button secondary" type="button" disabled={busy || activePendingPayment !== null} onClick={() => void checkoutCustomerOrder(order)}>Registrar pago ({paymentMethod === 'Cash' ? 'efectivo' : 'tarjeta'})</button>}
             </div>
@@ -894,6 +1811,63 @@ function FitScale({ width, height, minScale = 0.2, className, children }: {
 const reservationStatusLabels: Record<CustomerReservation['status'], string> = {
   Pending: 'Pendiente', Confirmed: 'Confirmada', Declined: 'Rechazada', Cancelled: 'Cancelada'
 }
+function CustomerReservationsDashboard({ reservations, busy = false, onRefresh, scopeText, showRestaurant = false }: {
+  reservations: CustomerReservation[]
+  busy?: boolean
+  onRefresh?: () => void
+  scopeText: string
+  showRestaurant?: boolean
+}) {
+  type CustomerReservationFilter = 'All' | CustomerReservation['status']
+  const [filter, setFilter] = useState<CustomerReservationFilter>('All')
+  const counts: Record<CustomerReservation['status'], number> = {
+    Pending: reservations.filter(item => item.status === 'Pending').length,
+    Confirmed: reservations.filter(item => item.status === 'Confirmed').length,
+    Declined: reservations.filter(item => item.status === 'Declined').length,
+    Cancelled: reservations.filter(item => item.status === 'Cancelled').length
+  }
+  const filtered = filter === 'All' ? reservations : reservations.filter(item => item.status === filter)
+  const filters: [CustomerReservationFilter, string, string][] = [
+    ['All', 'Todas', 'all'],
+    ['Pending', 'Pendientes', 'pending'],
+    ['Confirmed', 'Confirmadas', 'confirmed'],
+    ['Declined', 'Rechazadas', 'declined'],
+    ['Cancelled', 'Canceladas', 'cancelled']
+  ]
+  return <section className="customer-orders customer-reservation-dashboard">
+    <div className="section-heading">
+      <div><p className="eyebrow">TU CUENTA</p><h2>Mis reservas</h2><p className="muted">{scopeText}</p></div>
+      {onRefresh && <button type="button" className="button secondary" onClick={onRefresh} disabled={busy}>{busy ? 'Actualizando…' : 'Actualizar'}</button>}
+    </div>
+    <div className="customer-reservation-summary" aria-label="Resumen de reservas por estado">
+      {filters.map(([status, label, tone]) => {
+        const count = status === 'All' ? reservations.length : counts[status]
+        return <button type="button" key={status} className={`customer-reservation-summary-card ${tone} ${filter === status ? 'active' : ''}`} onClick={() => setFilter(status)} aria-pressed={filter === status}>
+          <span aria-hidden="true">{tone === 'pending' ? '◷' : tone === 'confirmed' ? '✓' : tone === 'declined' ? '×' : tone === 'cancelled' ? '—' : '≡'}</span>
+          <strong>{count}</strong><small>{label}</small>
+        </button>
+      })}
+    </div>
+    {filtered.length === 0
+      ? <p className="muted customer-reservation-empty">No hay reservas en este estado.</p>
+      : <div className="customer-reservation-list">
+          {filtered.map(reservation => <article className={`customer-reservation-card ${reservation.status.toLowerCase()}`} key={reservation.id}>
+            <div className="customer-reservation-card-top">
+              <div>
+                {showRestaurant && <p className="eyebrow">{reservation.restaurantName || 'Restaurante'}</p>}
+                <h3>{reservation.tableName || 'Mesa por asignar'}</h3>
+              </div>
+              <span className={`customer-reservation-status ${reservation.status.toLowerCase()}`}>{reservationStatusLabels[reservation.status]}</span>
+            </div>
+            <div className="customer-reservation-meta">
+              <span><b aria-hidden="true">◷</b>{new Date(reservation.requestedAt).toLocaleString('es', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+              <span><b aria-hidden="true">♙</b>{reservation.partySize} {reservation.partySize === 1 ? 'persona' : 'personas'}</span>
+            </div>
+            {reservation.notes && <p className="customer-reservation-note"><span>Nota</span>{reservation.notes}</p>}
+          </article>)}
+        </div>}
+  </section>
+}
 const RESERVATION_BLOCK_MS = 60 * 60_000
 
 function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canReserve, canOccupy, onRefresh, onError }: {
@@ -918,12 +1892,22 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
   const [guestPhone, setGuestPhone] = useState('')
   const [guestEmail, setGuestEmail] = useState('')
   const emailEnabled = useEmailEnabled()
-  const [reservationAt, setReservationAt] = useState('')
+  const [reservationAt, setReservationAt] = useState(() => localDateTimeInput(new Date(Date.now() + 60 * 60_000)))
   const [partySize, setPartySize] = useState('2')
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
+  const reservationSubmitting = useRef(false)
   const [success, setSuccess] = useState('')
+  const [cancelTarget, setCancelTarget] = useState<CustomerReservation | null>(null)
+  const [toast, setToast] = useState('')
   const [clock, setClock] = useState(() => Date.now())
+  const reservationLockTimer = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(''), 3500)
+    return () => window.clearTimeout(timer)
+  }, [toast])
 
   useEffect(() => {
     if (mode !== 'view') return
@@ -940,6 +1924,19 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
     const timer = window.setInterval(() => setClock(Date.now()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
+
+  useEffect(() => {
+    if (!selectedId) return
+    const renew = window.setInterval(() => {
+      void api(`/tables/${selectedId}/reservation-lock/renew`, user.token, { method: 'POST' })
+        .catch(() => setSelectedId(null))
+    }, 120_000)
+    reservationLockTimer.current = renew
+    return () => {
+      window.clearInterval(renew)
+      reservationLockTimer.current = null
+    }
+  }, [selectedId, user.token])
 
   const rooms = objects.filter(item => item.kind === 'room')
   const activeRoom = rooms.find(room => room.id === activeRoomId) || rooms[0] || null
@@ -971,15 +1968,37 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
   const nextReservation = upcoming.find(item => item.status === 'Confirmed')
 
   function stateLabel(table: DiningTable) {
-    return !table.isActive ? 'Inactiva' : table.isOccupied ? 'Ocupada' : table.isReserved ? 'Reservada' : 'Disponible'
+    return !table.isActive ? 'Inactiva' : table.isOccupied ? 'Ocupada' : table.isReservationLocked ? 'Siendo reservada' : table.isReserved ? 'Reservada' : 'Disponible'
   }
   function stateClass(table: DiningTable) {
-    return table.isOccupied ? 'occupied' : table.isReserved ? 'reserved' : ''
+    return table.isOccupied ? 'occupied' : table.isReservationLocked ? 'reservation-lock' : table.isReserved ? 'reserved' : ''
   }
 
   const detailRef = useRef<HTMLElement>(null)
-  function selectTable(table: DiningTable) {
-    setSelectedId(table.id)
+  async function selectTable(table: DiningTable) {
+    if (!canReserve) {
+      setSelectedId(table.id)
+      return
+    }
+    const selectedAt = new Date(reservationAt)
+    const now = Date.now()
+    const requestedAt = Number.isNaN(selectedAt.getTime()) || selectedAt.getTime() < now - 5 * 60_000
+      ? new Date(now + 60 * 60_000)
+      : selectedAt
+    setReservationAt(localDateTimeInput(requestedAt))
+    try {
+      await api(`/tables/${table.id}/reservation-lock`, user.token, {
+        method: 'POST',
+        body: JSON.stringify({ requestedAt: requestedAt.toISOString() })
+      })
+      if (selectedId && selectedId !== table.id)
+        await api(`/tables/${selectedId}/reservation-lock`, user.token, { method: 'DELETE' }).catch(() => {})
+      setSelectedId(table.id)
+    } catch (reason) {
+      onError(reason instanceof Error ? translateError(reason.message) : 'La mesa está siendo reservada por otro usuario.')
+      onRefresh()
+      return
+    }
     setShowForm(false)
     setSuccess('')
     // En pantallas angostas el panel queda debajo del plano: lo traemos a la vista.
@@ -1000,7 +2019,8 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
 
   async function submitReservation(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!selected || busy) return
+    if (!selected || reservationSubmitting.current) return
+    reservationSubmitting.current = true
     setBusy(true)
     onError('')
     try {
@@ -1018,22 +2038,35 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
       })
       setShowForm(false)
       setSuccess(`Reserva confirmada para ${guestName.trim()} en ${selected.name}.${emailEnabled && guestEmail.trim() ? ` Le enviamos la confirmación a ${guestEmail.trim()}.` : ''}`)
+      setGuestName('')
+      setGuestPhone('')
+      setGuestEmail('')
+      setReservationAt(localDateTimeInput(new Date(Date.now() + 60 * 60_000)))
+      setPartySize(String(Math.min(2, selected.seats)))
+      setNotes('')
       await loadHistory(selected.id)
       onRefresh()
     } catch (reason) {
       onError(reason instanceof Error ? translateError(reason.message) : 'No se pudo crear la reserva.')
     } finally {
+      reservationSubmitting.current = false
       setBusy(false)
     }
   }
 
-  async function cancelReservation(reservation: CustomerReservation) {
-    if (!selected || busy || !window.confirm(`¿Cancelar la reserva de ${reservation.name}? Quedará en el historial como cancelada.`)) return
+  function requestCancelReservation(reservation: CustomerReservation) {
+    setCancelTarget(reservation)
+  }
+
+  async function confirmCancelReservation() {
+    if (!selected || busy || !cancelTarget) return
     setBusy(true)
     onError('')
     try {
-      await api(`/reservations/${reservation.id}/cancel`, user.token, { method: 'POST' })
+      await api(`/reservations/${cancelTarget.id}/cancel`, user.token, { method: 'POST' })
       setSuccess('Reserva cancelada.')
+      setToast('Reserva cancelada.')
+      setCancelTarget(null)
       await loadHistory(selected.id)
       onRefresh()
     } catch (reason) {
@@ -1069,14 +2102,22 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
     </div>
     <div className="table-reservation-actions">
       <span className={`reservation-status ${reservation.status.toLowerCase()}`}>{reservationStatusLabels[reservation.status]}</span>
-      {canCancel && <button type="button" className="text-button" disabled={busy} onClick={() => void cancelReservation(reservation)}>Cancelar</button>}
+      {canCancel && <button type="button" className="text-button" disabled={busy} onClick={() => requestCancelReservation(reservation)}>Cancelar</button>}
     </div>
   </article>
 
   const modeSwitch = (canEdit || canManage) && <div className="tables-mode-switch" role="tablist" aria-label="Secciones de mesas">
     <button type="button" role="tab" aria-selected={mode === 'view'} className={mode === 'view' ? 'active' : ''} onClick={() => setMode('view')}>Operación</button>
-    {canManage && <button type="button" role="tab" aria-selected={mode === 'reservations'} className={mode === 'reservations' ? 'active' : ''} onClick={() => { setSelectedId(null); setMode('reservations') }}>Reservas</button>}
-    {canEdit && <button type="button" role="tab" aria-selected={mode === 'edit'} className={mode === 'edit' ? 'active' : ''} onClick={() => { setSelectedId(null); setMode('edit') }}>Editar plano</button>}
+    {canManage && <button type="button" role="tab" aria-selected={mode === 'reservations'} className={mode === 'reservations' ? 'active' : ''} onClick={() => {
+      if (selectedId) void api(`/tables/${selectedId}/reservation-lock`, user.token, { method: 'DELETE' }).catch(() => {})
+      setSelectedId(null)
+      setMode('reservations')
+    }}>Reservas</button>}
+    {canEdit && <button type="button" role="tab" aria-selected={mode === 'edit'} className={mode === 'edit' ? 'active' : ''} onClick={() => {
+      if (selectedId) void api(`/tables/${selectedId}/reservation-lock`, user.token, { method: 'DELETE' }).catch(() => {})
+      setSelectedId(null)
+      setMode('edit')
+    }}>Editar plano</button>}
   </div>
 
   if (mode === 'edit') return <section className="tables-page">
@@ -1156,7 +2197,20 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
             <label>Nombre<input value={guestName} maxLength={120} onChange={event => setGuestName(event.target.value)} required autoFocus /></label>
             <label>Teléfono<input type="tel" value={guestPhone} onChange={event => setGuestPhone(event.target.value)} required /></label>
             {emailEnabled && <label>Correo (opcional)<input type="email" autoComplete="off" value={guestEmail} maxLength={254} onChange={event => setGuestEmail(event.target.value)} placeholder="Para enviarle la confirmación" /></label>}
-            <label>Fecha y hora<input type="datetime-local" value={reservationAt} min={localDateTimeInput(new Date())} max={localDateTimeInput(new Date(Date.now() + 180 * 24 * 60 * 60_000))} onChange={event => setReservationAt(event.target.value)} required /></label>
+            <label>Fecha y hora<input type="datetime-local" value={reservationAt} min={localDateTimeInput(new Date())} max={localDateTimeInput(new Date(Date.now() + 180 * 24 * 60 * 60_000))} onChange={event => {
+              const value = event.target.value
+              setReservationAt(value)
+              if (!selectedId || !value) return
+              void api(`/tables/${selectedId}/reservation-lock`, user.token, {
+                method: 'POST',
+                body: JSON.stringify({ requestedAt: new Date(value).toISOString() })
+              }).catch(reason => {
+                onError(reason instanceof Error ? translateError(reason.message) : 'La mesa no está disponible para ese horario.')
+                void api(`/tables/${selectedId}/reservation-lock`, user.token, { method: 'DELETE' }).catch(() => {})
+                setSelectedId(null)
+                setShowForm(false)
+              })
+            }} required /></label>
             <label>Personas<input type="number" min={1} max={selected.seats} value={partySize} onChange={event => setPartySize(event.target.value)} required /></label>
             <label>Notas (opcional)<textarea value={notes} maxLength={500} rows={2} onChange={event => setNotes(event.target.value)} /></label>
             <p className="muted">La mesa queda bloqueada desde 1 hora antes hasta 1 hora después y la reserva se confirma al instante.</p>
@@ -1174,6 +2228,17 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
         </>}
       </aside>
     </div>
+    {cancelTarget && <div className="floor-modal-backdrop">
+      <div className="floor-figure-modal" role="dialog" aria-modal="true" aria-labelledby="cancel-reservation-title">
+        <h3 id="cancel-reservation-title">Cancelar reserva</h3>
+        <p>¿Cancelar la reserva de <strong>{cancelTarget.name}</strong>? Quedará en el historial como cancelada.</p>
+        <div className="floor-figure-modal-actions">
+          <button type="button" className="button secondary" disabled={busy} onClick={() => setCancelTarget(null)}>Mantener reserva</button>
+          <button type="button" className="button primary" disabled={busy} onClick={() => void confirmCancelReservation()}>{busy ? 'Cancelando…' : 'Sí, cancelar reserva'}</button>
+        </div>
+      </div>
+    </div>}
+    {toast && <div className="reservation-toast" role="status" aria-live="polite"><span aria-hidden="true">✓</span>{toast}</div>}
   </section>
 }
 
@@ -2237,10 +3302,27 @@ function ReservationsPanel({ user, reservationsTick, onError }: {
   onError: (message: string) => void
 }) {
   const [reservations, setReservations] = useState<CustomerReservation[]>([])
+  type ReservationFilter = 'All' | CustomerReservation['status']
+  const [reservationFilter, setReservationFilter] = useState<ReservationFilter>('All')
+  const [cancelTarget, setCancelTarget] = useState<CustomerReservation | null>(null)
+  const [cancelBusy, setCancelBusy] = useState(false)
+  const [toast, setToast] = useState('')
   const loadReservations = useCallback(() => api<CustomerReservation[]>('/reservations', user.token)
     .then(setReservations)
     .catch(reason => onError(reason instanceof Error ? translateError(reason.message) : 'No se pudieron cargar las reservas.')), [user.token, onError])
   useEffect(() => { void loadReservations() }, [loadReservations, reservationsTick])
+  const filteredReservations = reservationFilter === 'All'
+    ? reservations
+    : reservations.filter(reservation => reservation.status === reservationFilter)
+  const pendingCount = reservations.filter(reservation => reservation.status === 'Pending').length
+  const confirmedCount = reservations.filter(reservation => reservation.status === 'Confirmed').length
+  const declinedCount = reservations.filter(reservation => reservation.status === 'Declined').length
+  const cancelledCount = reservations.filter(reservation => reservation.status === 'Cancelled').length
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(''), 3500)
+    return () => window.clearTimeout(timer)
+  }, [toast])
   async function updateReservationStatus(reservation: CustomerReservation, status: 'Confirmed' | 'Declined') {
     onError('')
     try {
@@ -2253,29 +3335,87 @@ function ReservationsPanel({ user, reservationsTick, onError }: {
       onError(reason instanceof Error ? translateError(reason.message) : 'No se pudo actualizar la solicitud de reserva.')
     }
   }
-  async function cancelReservation(reservation: CustomerReservation) {
-    if (!window.confirm(`¿Cancelar la reserva de ${reservation.name}? Quedará en el historial como cancelada.`)) return
+  function requestCancelReservation(reservation: CustomerReservation) {
+    setCancelTarget(reservation)
+  }
+
+  async function confirmCancelReservation() {
+    if (!cancelTarget || cancelBusy) return
+    setCancelBusy(true)
     onError('')
     try {
-      await api(`/reservations/${reservation.id}/cancel`, user.token, { method: 'POST' })
-      setReservations(current => current.map(item => item.id === reservation.id ? { ...item, status: 'Cancelled' } : item))
+      await api(`/reservations/${cancelTarget.id}/cancel`, user.token, { method: 'POST' })
+      setReservations(current => current.map(item => item.id === cancelTarget.id ? { ...item, status: 'Cancelled' } : item))
+      setToast('Reserva cancelada.')
+      setCancelTarget(null)
     } catch (reason) {
       onError(reason instanceof Error ? translateError(reason.message) : 'No se pudo cancelar la reserva.')
+    } finally {
+      setCancelBusy(false)
     }
   }
   return (
+    <>
     <div className="setup-card reservation-inbox">
-      <div className="section-heading"><div><p className="eyebrow">CLIENTES</p><h3>Reservas</h3><p className="muted">Se confirman automáticamente y bloquean la mesa desde una hora antes hasta una hora después del horario reservado.</p></div></div>
-      {reservations.length === 0
+      <div className="reservation-dashboard-heading">
+        <div><p className="eyebrow">CENTRO DE RESERVAS</p><h3>Agenda de clientes</h3><p className="muted">Consulta solicitudes, identifica el estado y gestiona cada mesa desde un solo lugar.</p></div>
+        <div className="reservation-next-note"><span aria-hidden="true">◷</span><div><strong>{reservations.length}</strong><small>reservas registradas</small></div></div>
+      </div>
+      <div className="reservation-status-summary" aria-label="Resumen de reservas por estado">
+        {([
+          ['All', 'Todas', reservations.length, 'all'],
+          ['Pending', 'Pendientes', pendingCount, 'pending'],
+          ['Confirmed', 'Confirmadas', confirmedCount, 'confirmed'],
+          ['Declined', 'Rechazadas', declinedCount, 'declined'],
+          ['Cancelled', 'Canceladas', cancelledCount, 'cancelled']
+        ] as [ReservationFilter, string, number, string][]).map(([status, label, count, tone]) =>
+          <button type="button" key={status} className={`reservation-status-summary-card ${tone} ${reservationFilter === status ? 'active' : ''}`} onClick={() => setReservationFilter(status)} aria-pressed={reservationFilter === status}>
+            <span className="reservation-status-icon" aria-hidden="true">{tone === 'pending' ? '◷' : tone === 'confirmed' ? '✓' : tone === 'declined' ? '×' : tone === 'cancelled' ? '—' : '≡'}</span>
+            <span><strong>{count}</strong><small>{label}</small></span>
+          </button>)}
+      </div>
+      <div className="reservation-filters" role="tablist" aria-label="Filtrar reservas por estado">
+        {([
+          ['All', 'Todas'],
+          ['Pending', 'Pendientes'],
+          ['Confirmed', 'Confirmadas'],
+          ['Declined', 'Rechazadas'],
+          ['Cancelled', 'Canceladas']
+        ] as [ReservationFilter, string][]).map(([status, label]) =>
+          <button type="button" role="tab" aria-selected={reservationFilter === status} className={reservationFilter === status ? 'active' : ''} onClick={() => setReservationFilter(status)} key={status}>{label}</button>)}
+      </div>
+      {filteredReservations.length === 0
         ? <p className="muted">Todavía no hay solicitudes de reserva.</p>
-        : <div className="reservation-list">{reservations.map(reservation => <article className="reservation-row" key={reservation.id}>
-        <div><strong>{reservation.name} · {reservation.partySize} {reservation.partySize === 1 ? 'persona' : 'personas'}</strong><span>{new Date(reservation.requestedAt).toLocaleString('es')} · {reservation.phone}{reservation.contactEmail ? ` · ${reservation.contactEmail}` : ''}</span>{reservation.tableName && <small>Mesa solicitada: {reservation.tableName}</small>}{reservation.notes && <small>{reservation.notes}</small>}</div>
-          <div className="reservation-actions"><span className={`reservation-status ${reservation.status.toLowerCase()}`}>{reservationStatusLabels[reservation.status]}</span>
+        : <div className="reservation-list">{filteredReservations.map(reservation => <article className={`reservation-row ${reservation.status.toLowerCase()}`} key={reservation.id}>
+          <span className={`reservation-date-marker ${reservation.status.toLowerCase()}`} aria-hidden="true" />
+          <div className="reservation-main-info">
+            <div className="reservation-client-line"><strong>{reservation.name}</strong><span className={`reservation-status ${reservation.status.toLowerCase()}`}>{reservationStatusLabels[reservation.status]}</span></div>
+            <div className="reservation-details">
+              <span><b aria-hidden="true">◷</b> {new Date(reservation.requestedAt).toLocaleString('es', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+              <span><b aria-hidden="true">♙</b> {reservation.partySize} {reservation.partySize === 1 ? 'persona' : 'personas'}</span>
+              <span><b aria-hidden="true">⌂</b> {reservation.tableName || 'Mesa por asignar'}</span>
+            </div>
+            <div className="reservation-contact">{reservation.phone}{reservation.contactEmail ? ` · ${reservation.contactEmail}` : ''}</div>
+            {reservation.notes && <p className="reservation-note"><span>Nota</span>{reservation.notes}</p>}
+          </div>
+          <div className="reservation-actions">
             {reservation.status === 'Pending' && <><button type="button" className="button primary" onClick={() => void updateReservationStatus(reservation, 'Confirmed')}>Confirmar</button><button type="button" className="button secondary" onClick={() => void updateReservationStatus(reservation, 'Declined')}>Rechazar</button></>}
-            {reservation.status === 'Confirmed' && <button type="button" className="button secondary" onClick={() => void cancelReservation(reservation)}>Cancelar</button>}
+            {reservation.status === 'Confirmed' && new Date(reservation.requestedAt).getTime() >= Date.now() && <button type="button" className="button secondary" onClick={() => requestCancelReservation(reservation)}>Cancelar</button>}
           </div>
         </article>)}</div>}
     </div>
+    {cancelTarget && <div className="floor-modal-backdrop">
+      <div className="floor-figure-modal" role="dialog" aria-modal="true" aria-labelledby="cancel-reservation-list-title">
+        <h3 id="cancel-reservation-list-title">Cancelar reserva</h3>
+        <p>¿Cancelar la reserva de <strong>{cancelTarget.name}</strong>? Quedará en el historial como cancelada.</p>
+        <div className="floor-figure-modal-actions">
+          <button type="button" className="button secondary" disabled={cancelBusy} onClick={() => setCancelTarget(null)}>Mantener reserva</button>
+          <button type="button" className="button primary" disabled={cancelBusy} onClick={() => void confirmCancelReservation()}>{cancelBusy ? 'Cancelando…' : 'Sí, cancelar reserva'}</button>
+        </div>
+      </div>
+    </div>}
+    {toast && <div className="reservation-toast" role="status" aria-live="polite"><span aria-hidden="true">✓</span>{toast}</div>}
+    </>
   )
 }
 
@@ -2289,6 +3429,8 @@ function SetupPanel({ user, onError, onPreview }: {
   const [busy, setBusy] = useState(false)
   const [directoryListed, setDirectoryListed] = useState(false)
   const [directoryBusy, setDirectoryBusy] = useState(false)
+  const [restaurantAddress, setRestaurantAddress] = useState('')
+  const [restaurantCoordinates, setRestaurantCoordinates] = useState<Coordinates | null>(null)
   const [staff, setStaff] = useState<StaffMember[]>([])
   const [roles, setRoles] = useState<RoleRecord[]>([])
   const [activity, setActivity] = useState<{ id: string; username: string; action: string; entity: string; createdAt: string }[]>([])
@@ -2311,8 +3453,17 @@ function SetupPanel({ user, onError, onPreview }: {
       api<typeof staff>('/users', user.token),
       api<typeof activity>('/activity?limit=20', user.token),
       api<{ isListed: boolean }>('/restaurant/directory', user.token),
+      api<{ name: string; address: string; latitude: number | null; longitude: number | null }>('/restaurant/profile', user.token),
       loadRoles()
-    ]).then(([users, events, directory]) => { setStaff(users); setActivity(events); setDirectoryListed(directory.isListed) })
+    ]).then(([users, events, directory, profile]) => {
+      setStaff(users)
+      setActivity(events)
+      setDirectoryListed(directory.isListed)
+      setRestaurantAddress(profile.address)
+      setRestaurantCoordinates(profile.latitude != null && profile.longitude != null
+        ? { latitude: profile.latitude, longitude: profile.longitude }
+        : null)
+    })
       .catch(reason => onError(reason instanceof Error ? translateError(reason.message) : 'No se pudieron cargar los usuarios ni el registro de actividad.'))
   }, [user.token, onError, loadRoles])
   async function setMemberActive(member: StaffMember, isActive: boolean) {
@@ -2372,6 +3523,31 @@ function SetupPanel({ user, onError, onPreview }: {
       setDirectoryBusy(false)
     }
   }
+  async function saveRestaurantProfile(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    onError('')
+    setSuccess('')
+    try {
+      const profile = await api<{ name: string; address: string; latitude: number | null; longitude: number | null }>('/restaurant/profile', user.token, {
+        method: 'PUT',
+        body: JSON.stringify({
+          address: restaurantAddress,
+          latitude: restaurantCoordinates?.latitude ?? null,
+          longitude: restaurantCoordinates?.longitude ?? null
+        })
+      })
+      setRestaurantAddress(profile.address)
+      setRestaurantCoordinates(profile.latitude != null && profile.longitude != null
+        ? { latitude: profile.latitude, longitude: profile.longitude }
+        : null)
+      setSuccess('Se guardó la ubicación del restaurante.')
+    } catch (reason) {
+      onError(reason instanceof Error ? translateError(reason.message) : 'No se pudo guardar la ubicación.')
+    } finally {
+      setBusy(false)
+    }
+  }
   async function submit(event: React.FormEvent<HTMLFormElement>, path: string, body: object, reset: () => void) {
     event.preventDefault()
     setBusy(true)
@@ -2406,6 +3582,15 @@ function SetupPanel({ user, onError, onPreview }: {
       <div><h3>Directorio de restaurantes</h3><p className="muted">Activa la publicación para que nuevos clientes encuentren tu restaurante. Tu menú directo sigue accesible con el enlace compartido.</p></div>
       <label><input type="checkbox" checked={directoryListed} disabled={directoryBusy} onChange={event => void updateDirectoryVisibility(event.target.checked)} /> Mostrar mi restaurante en el directorio público</label>
     </div>
+    <form className="setup-card restaurant-location" onSubmit={event => void saveRestaurantProfile(event)}>
+      <div><h3>Ubicación del restaurante</h3><p className="muted">Marca el punto de origen en el mapa. Los clientes lo verán en el mapa integrado al hacer un pedido a domicilio.</p></div>
+      <label>Dirección<textarea value={restaurantAddress} onChange={event => setRestaurantAddress(event.target.value)} maxLength={300} placeholder="Ej. Calle 10 # 20-30, Bogotá" /></label>
+      <div className="location-map-field">
+        <strong>Punto del restaurante</strong>
+        <LocationMap value={restaurantCoordinates} valueKind="restaurant" onChange={setRestaurantCoordinates} />
+      </div>
+      <button className="button primary" type="submit" disabled={busy}>{busy ? 'Guardando…' : 'Guardar ubicación'}</button>
+    </form>
     </>}
     {tab === 'roles' && <RolesPanel user={user} roles={roles} reload={loadRoles} onPreview={onPreview} onError={onError} onSaved={setSuccess} onMembersChanged={async () => setStaff(await api<StaffMember[]>('/users', user.token))} />}
     {tab === 'team' && <>
@@ -2639,17 +3824,54 @@ const GUEST_CONTACT_KEY = 'mesa-guest-contact'
 
 function CustomerPortal({ restaurantId }: { restaurantId: string }) {
   const sessionKey = CUSTOMER_SESSION_KEY
+  const reservationDraftKey = `mesa-reservation-draft:${restaurantId}`
+  const orderDraftKey = `mesa-order-draft:${restaurantId}`
+  const [initialOrderDraft] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(orderDraftKey) || 'null') as {
+        items?: { menuItemId: string; quantity: number; notes: string }[]
+        orderType?: 'DineIn' | 'Takeaway' | 'Delivery'
+        address?: string
+        deliveryLatitude?: number | null
+        deliveryLongitude?: number | null
+      } | null
+    } catch {
+      return null
+    }
+  })
+  const [initialReservationDraft] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(reservationDraftKey) || 'null') as {
+        dateTime?: string
+        partySize?: string
+        notes?: string
+        tableId?: string | null
+      } | null
+    } catch {
+      return null
+    }
+  })
   const [menu, setMenu] = useState<PublicMenu | null>(null)
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [cart, setCart] = useState<CartLine[]>([])
+  useEffect(() => {
+    if (!menu || !initialOrderDraft?.items) return
+    const availableItems = menu.categories.flatMap(category => category.items)
+    setCart(initialOrderDraft.items.flatMap(draft => {
+      const item = availableItems.find(candidate => candidate.id === draft.menuItemId)
+      return item ? [{ item, quantity: draft.quantity, notes: draft.notes }] : []
+    }))
+  }, [menu, initialOrderDraft])
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
-  const [orderType, setOrderType] = useState<'DineIn' | 'Takeaway' | 'Delivery' | ''>('')
-  const [customerIntent, setCustomerIntent] = useState<'order' | 'reservation'>('order')
-  const [reservationDateTime, setReservationDateTime] = useState(() => localDateTimeInput(new Date(Date.now() + 60 * 60_000)))
-  const [reservationPartySize, setReservationPartySize] = useState('2')
-  const [reservationNotes, setReservationNotes] = useState('')
+  const [orderType, setOrderType] = useState<'DineIn' | 'Takeaway' | 'Delivery' | ''>(initialOrderDraft?.orderType || '')
+  const [customerIntent, setCustomerIntent] = useState<'order' | 'reservation'>(() =>
+    new URLSearchParams(window.location.search).get('intent') === 'reservation' ? 'reservation' : 'order')
+  const [reservationDateTime, setReservationDateTime] = useState(() =>
+    initialReservationDraft?.dateTime || localDateTimeInput(new Date(Date.now() + 60 * 60_000)))
+  const [reservationPartySize, setReservationPartySize] = useState(initialReservationDraft?.partySize || '2')
+  const [reservationNotes, setReservationNotes] = useState(initialReservationDraft?.notes || '')
   const [rememberContact, setRememberContact] = useState(false)
   const [reservationEmail, setReservationEmail] = useState('')
   const emailEnabled = useEmailEnabled()
@@ -2666,14 +3888,51 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
       }
     } catch { /* sin almacenamiento disponible */ }
   }, [])
-  const [selectedTableId, setSelectedTableId] = useState<string | null>(null)
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(initialReservationDraft?.tableId || null)
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(reservationDraftKey, JSON.stringify({
+        dateTime: reservationDateTime,
+        partySize: reservationPartySize,
+        notes: reservationNotes,
+        tableId: selectedTableId
+      }))
+    } catch {
+      // sin almacenamiento disponible
+    }
+  }, [reservationDraftKey, reservationDateTime, reservationPartySize, reservationNotes, selectedTableId])
   const [publicFloorPlan, setPublicFloorPlan] = useState<PublicFloorPlan>({ objects: [], tables: [] })
+  const [publicFloorPlanLoaded, setPublicFloorPlanLoaded] = useState(false)
+  const publicFloorPlanRequest = useRef(0)
   const [reservationRoomId, setReservationRoomId] = useState<string | null>(null)
-  const [address, setAddress] = useState('')
+  const [address, setAddress] = useState(initialOrderDraft?.address || '')
+  const [deliveryLocation, setDeliveryLocation] = useState<Coordinates | null>(() =>
+    initialOrderDraft?.deliveryLatitude != null && initialOrderDraft.deliveryLongitude != null
+      ? { latitude: initialOrderDraft.deliveryLatitude, longitude: initialOrderDraft.deliveryLongitude }
+      : null)
+  const [deliveryDetectionRequest, setDeliveryDetectionRequest] = useState(0)
+  useEffect(() => {
+    try {
+      if (cart.length === 0 && !orderType && !address) {
+        sessionStorage.removeItem(orderDraftKey)
+        return
+      }
+      sessionStorage.setItem(orderDraftKey, JSON.stringify({
+        items: cart.map(line => ({ menuItemId: line.item.id, quantity: line.quantity, notes: line.notes })),
+        orderType,
+        address,
+        deliveryLatitude: deliveryLocation?.latitude ?? null,
+        deliveryLongitude: deliveryLocation?.longitude ?? null
+      }))
+    } catch {
+      // sin almacenamiento disponible
+    }
+  }, [orderDraftKey, cart, orderType, address, deliveryLocation])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [reservationToast, setReservationToast] = useState('')
   const [customerSession, setCustomerSession] = useState<CustomerSession | null>(() => {
     try {
       const saved = sessionStorage.getItem(sessionKey)
@@ -2687,8 +3946,17 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
   const [customerReservations, setCustomerReservations] = useState<CustomerReservation[]>([])
   const [reservationsBusy, setReservationsBusy] = useState(false)
   const [ordersBusy, setOrdersBusy] = useState(false)
+  const [reservationLockBusy, setReservationLockBusy] = useState(false)
   const orderSubmitting = useRef(false)
   const reservationSubmitting = useRef(false)
+  const reservationLockOperation = useRef(false)
+  const publicReservationLockOwner = useRef<{ tableId: string; requestedAt: string } | null>(null)
+
+  useEffect(() => {
+    if (!reservationToast) return
+    const timer = window.setTimeout(() => setReservationToast(''), 4500)
+    return () => window.clearTimeout(timer)
+  }, [reservationToast])
 
   useEffect(() => {
     void fetch(`${API_URL}/api/public/${encodeURIComponent(restaurantId)}/menu`)
@@ -2724,18 +3992,54 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
     if (!reservationDateTime) return
     const requestedAt = new Date(reservationDateTime)
     if (Number.isNaN(requestedAt.getTime())) return
-    void fetch(`${API_URL}/api/public/${encodeURIComponent(restaurantId)}/floor-plan?requestedAt=${encodeURIComponent(requestedAt.toISOString())}`)
+    const requestId = ++publicFloorPlanRequest.current
+    setPublicFloorPlanLoaded(false)
+    void fetch(`${API_URL}/api/public/${encodeURIComponent(restaurantId)}/floor-plan?requestedAt=${encodeURIComponent(requestedAt.toISOString())}`, {
+      headers: customerSession ? { Authorization: `Bearer ${customerSession.token}` } : undefined
+    })
       .then(async response => {
         if (!response.ok) throw new Error('No se pudo cargar el plano de mesas.')
         return response.json() as Promise<PublicFloorPlan>
       })
       .then(plan => {
+        if (requestId !== publicFloorPlanRequest.current) return
         setPublicFloorPlan(plan)
         const rooms = (plan.objects || []).filter(item => item.kind === 'room')
         setReservationRoomId(current => rooms.some(room => room.id === current) ? current : rooms[0]?.id || null)
       })
-      .catch(reason => setError(reason instanceof Error ? reason.message : 'No se pudo cargar el plano de mesas.'))
-  }, [restaurantId, reservationDateTime, planClock])
+      .catch(reason => {
+        if (requestId === publicFloorPlanRequest.current)
+          setError(reason instanceof Error ? reason.message : 'No se pudo cargar el plano de mesas.')
+      })
+      .finally(() => {
+        if (requestId === publicFloorPlanRequest.current) setPublicFloorPlanLoaded(true)
+      })
+  }, [restaurantId, reservationDateTime, planClock, customerSession?.token])
+
+  useEffect(() => {
+    if (customerIntent !== 'reservation') return
+    const connection = new HubConnectionBuilder()
+      .withUrl(`${API_URL}/hubs/public-reservations?restaurantId=${encodeURIComponent(restaurantId)}`)
+      .withAutomaticReconnect()
+      .configureLogging(LogLevel.Warning)
+      .build()
+    connection.on('TableLockChanged', () => setPlanClock(value => value + 1))
+    connection.onreconnected(() => setPlanClock(value => value + 1))
+    let disposed = false
+    void connection.start().then(() => {
+      if (!disposed) setPlanClock(value => value + 1)
+    }).catch(reason => {
+      if (!disposed)
+        setError(reason instanceof Error
+          ? `No se pudo actualizar en tiempo real la disponibilidad de mesas: ${translateError(reason.message)}`
+          : 'No se pudo actualizar en tiempo real la disponibilidad de mesas.')
+    })
+    return () => {
+      disposed = true
+      if (connection.state !== HubConnectionState.Connecting)
+        void connection.stop()
+    }
+  }, [customerIntent, restaurantId])
 
   const loadCustomerOrders = useCallback(async (token: string) => {
     setOrdersBusy(true)
@@ -2761,6 +4065,11 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
   useEffect(() => {
     if (customerSession) void loadCustomerOrders(customerSession.token)
   }, [customerSession, loadCustomerOrders])
+  useEffect(() => {
+    if (!customerSession) return
+    const timer = window.setInterval(() => void loadCustomerOrders(customerSession.token), 30_000)
+    return () => window.clearInterval(timer)
+  }, [customerSession, loadCustomerOrders])
 
   const loadCustomerReservations = useCallback(async (token: string) => {
     setReservationsBusy(true)
@@ -2783,17 +4092,35 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
   }, [restaurantId, sessionKey])
 
   useEffect(() => {
-    if (customerSession) void loadCustomerReservations(customerSession.token)
+    if (customerSession) {
+      void loadCustomerReservations(customerSession.token)
+      const timer = window.setInterval(() => void loadCustomerReservations(customerSession.token), 15_000)
+      return () => window.clearInterval(timer)
+    }
   }, [customerSession, loadCustomerReservations])
 
   useEffect(() => {
     const partySize = Number(reservationPartySize)
-    if (selectedTableId) {
+    if (selectedTableId && publicFloorPlanLoaded) {
       const table = publicFloorPlan.tables.find(item => item.id === selectedTableId)
-      if (!table || table.isOccupied || table.seats < partySize)
+      const reason = !table
+        ? 'La mesa ya no está disponible en el plano.'
+        : table.isOccupied
+          ? 'La mesa está ocupada por pedidos y no se puede reservar en este momento.'
+          : table.isReservationLocked
+              ? 'Otro cliente está seleccionando esta mesa para un horario que se cruza con el elegido.'
+              : table.seats < partySize
+                ? 'La mesa no tiene suficientes puestos para todas las personas.'
+                : ''
+      if (reason) {
+        publicReservationLockOwner.current = null
         setSelectedTableId(null)
+        setReservationToast(reason)
+        if (customerSession)
+          void releaseReservationLock(selectedTableId, customerSession.token)
+      }
     }
-  }, [reservationPartySize, publicFloorPlan.tables, selectedTableId])
+  }, [reservationPartySize, publicFloorPlan.tables, publicFloorPlanLoaded, selectedTableId, customerSession?.token])
 
   const items = useMemo(() => {
     const available = (menu?.categories || []).flatMap(category => category.items
@@ -2814,9 +4141,17 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
 
   async function submitOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!customerSession) {
+      setError('Inicia sesión con tu cuenta de cliente para enviar el pedido.')
+      return
+    }
     if (orderSubmitting.current || busy || cart.length === 0) return
     if (!orderType) {
       setError('Elige si deseas consumir en mesa, recibir a domicilio o recoger tu pedido.')
+      return
+    }
+    if (orderType === 'Delivery' && !deliveryLocation) {
+      setError('Marca el punto de entrega en el mapa para poder enviar el pedido.')
       return
     }
     orderSubmitting.current = true
@@ -2828,6 +4163,8 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
         ...(!customerSession ? { name, phone } : {}),
         type: orderType,
         deliveryAddress: orderType === 'Delivery' ? address : null,
+        deliveryLatitude: orderType === 'Delivery' ? deliveryLocation?.latitude ?? null : null,
+        deliveryLongitude: orderType === 'Delivery' ? deliveryLocation?.longitude ?? null : null,
         items: cart.map(line => ({ menuItemId: line.item.id, quantity: line.quantity, notes: line.notes }))
       }
       const fingerprint = JSON.stringify(payload)
@@ -2867,7 +4204,13 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
       setMessage(`¡Gracias! Tu pedido n.º ${result.number} fue enviado al restaurante. El pago se coordina al recogerlo o recibirlo.`)
       setCart([])
       setAddress('')
+      setDeliveryLocation(null)
       setOrderType('')
+      try {
+        sessionStorage.removeItem(orderDraftKey)
+      } catch {
+        // sin almacenamiento disponible
+      }
       setName('')
       setPhone('')
       if (customerSession) await loadCustomerOrders(customerSession.token)
@@ -2883,26 +4226,256 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
     const date = new Date(reservationDateTime)
     return Number.isNaN(date.getTime()) ? 'la hora elegida' : date.toLocaleString('es', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
   })()
+  const lockedReservationTables = publicFloorPlan.tables.filter(table => table.isReservationLocked)
+  function reservationLockUrl(tableId: string) {
+    return `${API_URL}/api/public/${encodeURIComponent(restaurantId)}/tables/${encodeURIComponent(tableId)}/reservation-lock`
+  }
+  async function releaseReservationLock(
+    tableId: string,
+    token: string,
+    requestedAt = new Date(reservationDateTime).toISOString(),
+    notifyFailure = true
+  ): Promise<boolean> {
+    try {
+      const response = await fetch(`${reservationLockUrl(tableId)}?requestedAt=${encodeURIComponent(requestedAt)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      })
+      if (!response.ok) throw new Error('El servidor no pudo liberar la mesa.')
+      if (publicReservationLockOwner.current?.tableId === tableId &&
+          publicReservationLockOwner.current.requestedAt === requestedAt)
+        publicReservationLockOwner.current = null
+      return true
+    } catch (reason) {
+      if (notifyFailure)
+        setReservationToast(reason instanceof Error
+          ? `No se pudo liberar la mesa: ${translateError(reason.message)}`
+          : 'No se pudo liberar la mesa. Comprueba tu conexión e inténtalo de nuevo.')
+      return false
+    }
+  }
+
+  const publicReservationLockTimer = useRef<number | null>(null)
+  useEffect(() => {
+    if (!selectedTableId || !customerSession) return
+    const tableId = selectedTableId
+    const token = customerSession.token
+    const renew = window.setInterval(() => {
+      void fetch(`${reservationLockUrl(tableId)}/renew`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      }).then(response => {
+        if (!response.ok) {
+          publicReservationLockOwner.current = null
+          setSelectedTableId(null)
+          setReservationToast('El bloqueo temporal venció. Selecciona de nuevo la mesa para continuar.')
+          setPlanClock(value => value + 1)
+        }
+      }).catch(() => {
+        publicReservationLockOwner.current = null
+        setSelectedTableId(null)
+        setReservationToast('Se perdió la conexión y venció el bloqueo temporal de la mesa.')
+      })
+    }, 120_000)
+    publicReservationLockTimer.current = renew
+    return () => {
+      window.clearInterval(renew)
+      publicReservationLockTimer.current = null
+    }
+  }, [selectedTableId, customerSession?.token, restaurantId])
+
+  useEffect(() => {
+    const token = customerSession?.token
+    if (!token) return
+    return () => {
+      const tableId = publicReservationLockOwner.current
+      publicReservationLockOwner.current = null
+      if (tableId)
+        void fetch(`${reservationLockUrl(tableId.tableId)}?requestedAt=${encodeURIComponent(tableId.requestedAt)}`, {
+          method: 'DELETE',
+          keepalive: true,
+          headers: { Authorization: `Bearer ${token}` }
+        }).catch(() => {})
+    }
+  }, [customerSession?.token, restaurantId])
+
+  useEffect(() => {
+    if (!selectedTableId || !customerSession || publicReservationLockOwner.current?.tableId === selectedTableId)
+      return
+    if (publicFloorPlan.tables.find(table => table.id === selectedTableId)?.isReservedAtTime)
+      return
+    const tableId = selectedTableId
+    const token = customerSession.token
+    const requestedAt = new Date(reservationDateTime).toISOString()
+    let cancelled = false
+    void fetch(reservationLockUrl(tableId), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ requestedAt })
+    }).then(async response => {
+      const result = await response.json().catch(() => null) as { error?: string } | null
+      if (cancelled) {
+        if (response.ok) await releaseReservationLock(tableId, token, requestedAt)
+        return
+      }
+      if (!response.ok) {
+        await releaseReservationLock(tableId, token, requestedAt)
+        setSelectedTableId(null)
+        setReservationToast(result?.error || 'La mesa no está disponible para ese horario.')
+        setPlanClock(value => value + 1)
+        return
+      }
+      publicReservationLockOwner.current = { tableId, requestedAt }
+    }).catch(() => {
+      if (!cancelled) {
+        void releaseReservationLock(tableId, token, requestedAt)
+        setSelectedTableId(null)
+        setReservationToast('No se pudo bloquear la mesa para ese horario. Inténtalo de nuevo.')
+      }
+    })
+    return () => { cancelled = true }
+  }, [selectedTableId, customerSession?.token, restaurantId, publicFloorPlan.tables])
+
+  async function selectReservationTable(table: PublicTable) {
+    if (table.isReservationLocked) {
+      setReservationToast('Esta mesa está bloqueada temporalmente porque otro cliente la está seleccionando para un horario cercano al elegido. Se liberará cuando cambie su selección o venza el bloqueo.')
+      return
+    }
+    if (!customerSession) {
+      setReservationToast('Inicia sesión con tu cuenta de cliente para elegir una mesa.')
+      return
+    }
+    if (reservationLockOperation.current) return
+    reservationLockOperation.current = true
+    setReservationLockBusy(true)
+    try {
+      if (selectedTableId === table.id) {
+        if (!await releaseReservationLock(table.id, customerSession.token)) return
+        setSelectedTableId(null)
+        return
+      }
+      if (table.isOccupied) {
+        setReservationToast('Esta mesa está ocupada por pedidos y no se puede reservar en este momento.')
+        return
+      }
+      if (table.isReservedAtTime) {
+        if (selectedTableId && selectedTableId !== table.id &&
+            !await releaseReservationLock(selectedTableId, customerSession.token))
+          return
+        publicReservationLockOwner.current = null
+        setSelectedTableId(table.id)
+        setReservationToast('La mesa ya tiene una reserva en ese horario. Puedes intentar reservarla; si no está disponible, te avisaremos. También puedes cambiar la hora.')
+        return
+      }
+      if (table.seats < Number(reservationPartySize)) {
+        setReservationToast('Esta mesa no tiene suficientes puestos para todas las personas.')
+        return
+      }
+      const requestedAt = new Date(reservationDateTime).toISOString()
+      const response = await fetch(reservationLockUrl(table.id), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${customerSession.token}` },
+        body: JSON.stringify({ requestedAt })
+      })
+      const result = await response.json().catch(() => null) as { error?: string } | null
+      if (!response.ok) {
+        setReservationToast(result?.error || 'La mesa no está disponible para ese horario. Cambia la hora o elige otra mesa.')
+        setPlanClock(value => value + 1)
+        return
+      }
+      if (selectedTableId && selectedTableId !== table.id) {
+        if (!await releaseReservationLock(selectedTableId, customerSession.token)) {
+          await releaseReservationLock(table.id, customerSession.token, requestedAt)
+          return
+        }
+      }
+      publicReservationLockOwner.current = { tableId: table.id, requestedAt }
+      setSelectedTableId(table.id)
+    } catch (reason) {
+      setReservationToast(reason instanceof Error
+        ? `No se pudo bloquear la mesa: ${translateError(reason.message)}`
+        : 'No se pudo bloquear la mesa. Comprueba tu conexión e inténtalo de nuevo.')
+    } finally {
+      reservationLockOperation.current = false
+      setReservationLockBusy(false)
+    }
+  }
   function renderReservationTable(table: PublicTable, style: React.CSSProperties, shape: 'round' | 'square') {
-    const unavailable = table.isOccupied || table.seats < Number(reservationPartySize)
     const selected = selectedTableId === table.id
+    const tableStatus = table.isOccupied
+      ? 'Ocupada'
+      : table.isReservedAtTime
+        ? 'Reservada en este horario'
+        : table.isReservationLocked
+          ? 'Bloqueada por otro cliente'
+          : table.seats < Number(reservationPartySize)
+            ? 'Sin cupo'
+            : selected ? 'Seleccionada' : 'Disponible'
+    const tableClass = table.isOccupied
+      ? 'occupied'
+      : table.isReservedAtTime
+        ? 'reserved-slot'
+        : table.isReservationLocked
+          ? 'locked'
+          : table.seats < Number(reservationPartySize)
+            ? 'capacity'
+            : 'available'
     return <button
       type="button"
       key={table.id}
-      className={`reservation-table ${shape} ${table.isOccupied ? 'occupied' : unavailable ? 'capacity' : 'available'} ${selected ? 'selected' : ''}`}
+      className={`reservation-table ${shape} ${tableClass} ${selected ? 'selected' : ''}`}
       style={style}
-      disabled={unavailable}
+      disabled={reservationLockBusy}
       aria-pressed={selected}
-      aria-label={`${table.name}, ${table.seats} puestos${table.isOccupied ? ', ocupada' : unavailable ? ', capacidad insuficiente' : ', disponible'}`}
-      onClick={() => setSelectedTableId(selected ? null : table.id)}
+      aria-label={`${table.name}, ${table.seats} puestos, ${tableStatus}`}
+      onClick={() => void selectReservationTable(table)}
     >
       <strong>{table.name}</strong>
       <small>{table.seats} puestos</small>
-      <i>{table.isOccupied ? 'Ocupada' : unavailable ? 'Sin cupo' : selected ? 'Seleccionada' : 'Disponible'}</i>
+      <i>{tableStatus}</i>
     </button>
   }
+  async function changeReservationDateTime(value: string) {
+    if (reservationLockOperation.current) return
+    const previousTableId = selectedTableId
+    const previousRequestedAt = new Date(reservationDateTime).toISOString()
+    setReservationDateTime(value)
+    if (previousTableId) {
+      reservationLockOperation.current = true
+      setReservationLockBusy(true)
+      setSelectedTableId(null)
+      setReservationToast('Cambió el horario. Selecciona una mesa disponible para la nueva hora.')
+      try {
+        if (customerSession)
+          await releaseReservationLock(previousTableId, customerSession.token, previousRequestedAt)
+      } finally {
+        reservationLockOperation.current = false
+        setReservationLockBusy(false)
+      }
+    }
+  }
+
+  async function clearSelectedReservationTable() {
+    if (reservationLockOperation.current) return
+    reservationLockOperation.current = true
+    setReservationLockBusy(true)
+    try {
+      if (selectedTableId && customerSession &&
+          !await releaseReservationLock(selectedTableId, customerSession.token, new Date(reservationDateTime).toISOString()))
+        return
+      setSelectedTableId(null)
+    } finally {
+      reservationLockOperation.current = false
+      setReservationLockBusy(false)
+    }
+  }
+
   async function submitReservation(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!customerSession) {
+      setError('Inicia sesión con tu cuenta de cliente para reservar una mesa.')
+      return
+    }
     if (reservationSubmitting.current) return
     reservationSubmitting.current = true
     setBusy(true)
@@ -2925,8 +4498,20 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
         })
       })
       const result = await response.json().catch(() => null) as { error?: string; title?: string; errors?: Record<string, string[]> } | null
-      if (!response.ok)
+      if (!response.ok) {
+        const tableError = result?.errors?.tableId?.[0]
+        if (tableError) {
+          setReservationToast(tableError)
+          if (selectedTableId) {
+            publicReservationLockOwner.current = null
+            await releaseReservationLock(selectedTableId, customerSession.token)
+            setSelectedTableId(null)
+          }
+          setPlanClock(value => value + 1)
+          return
+        }
         throw new Error(result?.error || result?.title || Object.values(result?.errors || {}).flat().join(' ') || 'No se pudo enviar la solicitud de reserva.')
+      }
       setLastReservation({
         name: (customerSession?.name ?? name).trim(),
         at: reservationDateTime,
@@ -2944,16 +4529,21 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
       setReservationDateTime(localDateTimeInput(new Date(Date.now() + 60 * 60_000)))
       setReservationPartySize('2')
       setReservationNotes('')
+      publicReservationLockOwner.current = null
       setSelectedTableId(null)
+      try {
+        sessionStorage.removeItem(reservationDraftKey)
+      } catch {
+        // sin almacenamiento disponible
+      }
       if (!customerSession) {
-        if (!rememberContact) {
-          setName('')
-          setPhone('')
-          setReservationEmail('')
-        }
+        setName('')
+        setPhone('')
+        setReservationEmail('')
       } else {
         await loadCustomerReservations(customerSession.token)
       }
+      setPlanClock(value => value + 1)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No se pudo enviar la solicitud de reserva.')
     } finally {
@@ -2969,6 +4559,62 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
     setMessage('Cerraste sesión. Puedes seguir haciendo pedidos como invitado.')
   }
 
+  function goToCustomerLogin() {
+    try {
+      sessionStorage.setItem(orderDraftKey, JSON.stringify({
+        items: cart.map(line => ({ menuItemId: line.item.id, quantity: line.quantity, notes: line.notes })),
+        orderType,
+        address,
+        deliveryLatitude: deliveryLocation?.latitude ?? null,
+        deliveryLongitude: deliveryLocation?.longitude ?? null
+      }))
+      sessionStorage.setItem(reservationDraftKey, JSON.stringify({
+        dateTime: reservationDateTime,
+        partySize: reservationPartySize,
+        notes: reservationNotes,
+        tableId: selectedTableId
+      }))
+    } catch {
+      // sin almacenamiento disponible
+    }
+  }
+
+  async function saveCustomerSearchArea(area: LocationArea) {
+    if (!customerSession) return
+    const response = await fetch(`${API_URL}/api/customer/location`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${customerSession.token}`
+      },
+      body: JSON.stringify(area)
+    })
+    const result = await response.json().catch(() => null) as {
+      city?: string
+      department?: string | null
+      country?: string
+      title?: string
+      errors?: Record<string, string[]>
+    } | null
+    if (!response.ok)
+      throw new Error(result?.title || Object.values(result?.errors || {}).flat().join(' ') || 'No se pudo guardar tu ciudad y país.')
+    if (!result?.city || !result.country)
+      throw new Error('El servidor no devolvió la ciudad y el país guardados.')
+
+    const updatedSession = {
+      ...customerSession,
+      city: result.city,
+      department: result.department ?? null,
+      country: result.country
+    }
+    setCustomerSession(updatedSession)
+    try {
+      sessionStorage.setItem(sessionKey, JSON.stringify(updatedSession))
+    } catch {
+      throw new Error('La ubicación quedó guardada, pero el navegador no pudo actualizar la sesión local.')
+    }
+  }
+
   return <main className="customer-shell">
     <header className="customer-header">
       <a href={`/?menu=${encodeURIComponent(restaurantId)}`} className="customer-brand"><span className="brand-mark">M</span><span>Mesa Cloud · Cliente</span></a>
@@ -2979,18 +4625,28 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
           : <a className="button secondary" href="/cliente">Acceso de cliente</a>}
       </div>
     </header>
+    {menu && (menu.address || (menu.latitude != null && menu.longitude != null)) && <details className="customer-restaurant-location">
+      <summary>Ubicación del restaurante</summary>
+      {menu.address && <p>{menu.address}</p>}
+      {menu.latitude != null && menu.longitude != null
+        ? <LocationMap value={{ latitude: menu.latitude, longitude: menu.longitude }} valueKind="restaurant" />
+        : <small>El restaurante aún no ha marcado su ubicación en el mapa.</small>}
+    </details>}
     {error && <div className="alert error" role="alert">{error}</div>}
     {message && <div className="alert success" role="status">{message}</div>}
     {loading ? <div className="empty-state">Cargando menú…</div> : menu && <>
       <div className="customer-intent-switch" role="group" aria-label="Elige qué necesitas">
-        <button type="button" className={customerIntent === 'order' ? 'customer-intent-option selected' : 'customer-intent-option'} onClick={() => setCustomerIntent('order')}>
+        <button type="button" className={customerIntent === 'order' ? 'customer-intent-option selected' : 'customer-intent-option'} onClick={() => {
+          if (selectedTableId) void clearSelectedReservationTable()
+          setCustomerIntent('order')
+        }}>
           <span aria-hidden="true">🛍️</span><span><strong>Hacer un pedido</strong><small>Para comer aquí, recoger o domicilio</small></span>
         </button>
         <button type="button" className={customerIntent === 'reservation' ? 'customer-intent-option selected' : 'customer-intent-option'} onClick={() => setCustomerIntent('reservation')}>
           <span aria-hidden="true">📅</span><span><strong>Reservar una mesa</strong><small>Elige fecha y mesa; la reserva queda confirmada</small></span>
         </button>
       </div>
-      <div className="customer-menu-layout">
+      <div className={`customer-menu-layout${customerIntent === 'order' && orderType === 'Delivery' ? ' customer-menu-delivery-layout' : ''}`}>
       {customerIntent === 'reservation' ? <section className="customer-menu-panel reservation-floor-panel">
         <div className="section-heading">
           <div><p className="eyebrow">ELIGE TU UBICACIÓN</p><h2>Plano de mesas</h2></div>
@@ -3000,6 +4656,15 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
           <p>Disponibilidad para <strong>{availabilityLabel}</strong>.<span className="note-extra"> Una mesa ocupada o reservada lo está solo a esa hora.</span></p>
           <button type="button" className="text-button" onClick={() => { const input = document.getElementById('reservation-datetime') as HTMLInputElement | null; input?.scrollIntoView({ behavior: 'smooth', block: 'center' }); input?.focus() }}>Cambiar fecha</button>
         </div>
+        {lockedReservationTables.length > 0 && <div className="reservation-lock-notice" role="status">
+          <span aria-hidden="true">🔒</span>
+          <p>
+            <strong>{lockedReservationTables.length === 1 ? `${lockedReservationTables[0].name} está bloqueada temporalmente.` : `${lockedReservationTables.length} mesas están bloqueadas temporalmente.`}</strong>{' '}
+            {lockedReservationTables.length === 1
+              ? 'Otro cliente está seleccionando esta mesa para este horario. Se liberará cuando cambie su selección o venza el bloqueo.'
+              : 'Otros clientes están seleccionando esas mesas para este horario. Se liberarán cuando cambien su selección o venza el bloqueo.'}
+          </p>
+        </div>}
         {publicFloorPlan.objects.some(item => item.kind === 'room') && <div className="reservation-room-tabs" role="tablist" aria-label="Salones">
           {publicFloorPlan.objects.filter(item => item.kind === 'room').map(room =>
             <button type="button" role="tab" aria-selected={reservationRoomId === room.id} className={reservationRoomId === room.id ? 'active' : ''} key={room.id} onClick={() => setReservationRoomId(room.id)}>
@@ -3031,6 +4696,8 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
         <div className="floor-legend reservation-floor-legend">
           <span><i className="legend-dot" />Disponible</span>
           <span><i className="legend-dot occupied" />Ocupada</span>
+          <span><i className="legend-dot reserved-slot" />Reservada en este horario</span>
+          <span><i className="legend-dot locked" />Otro cliente la está seleccionando</span>
           <span><i className="legend-dot capacity" />Capacidad insuficiente</span>
         </div>
       </section> : <section className="customer-menu-panel">
@@ -3068,17 +4735,43 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
         </div>
         {customerSession
           ? <div className="customer-profile-summary"><strong>Pedido para {customerSession.name}</strong><span>{customerSession.phone} · {customerSession.email}</span></div>
-          : <><label>Nombre<input autoComplete="name" value={name} onChange={event => setName(event.target.value)} maxLength={120} required /></label>
-            <label>Teléfono<input type="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} maxLength={30} placeholder="+57 300 123 4567" required /></label></>}
-        <label>¿Cómo quieres recibir tu pedido?<select value={orderType} onChange={event => setOrderType(event.target.value as 'DineIn' | 'Takeaway' | 'Delivery' | '')} required>
+          : <div className="customer-profile-summary customer-reservation-login">
+              <strong>Necesitas iniciar sesión para enviar el pedido</strong>
+              <span>Se conservarán tu carrito y los datos de entrega.</span>
+              <a className="button primary" href={`/cliente?return=${encodeURIComponent(window.location.pathname + window.location.search)}`} onClick={goToCustomerLogin}>Iniciar sesión</a>
+            </div>}
+        <label>¿Cómo quieres recibir tu pedido?<select value={orderType} onChange={event => {
+          const nextOrderType = event.target.value as 'DineIn' | 'Takeaway' | 'Delivery' | ''
+          setOrderType(nextOrderType)
+          if (nextOrderType === 'Delivery')
+            setDeliveryDetectionRequest(request => request + 1)
+        }} required>
           <option value="" disabled>Selecciona una opción</option>
           <option value="DineIn">En mesa (consumir aquí)</option>
           <option value="Delivery">A domicilio</option>
           <option value="Takeaway">Para recoger</option>
         </select></label>
-        {orderType === 'Delivery' && <label>Dirección de entrega<textarea value={address} onChange={event => setAddress(event.target.value)} minLength={5} maxLength={300} required /></label>}
+        {orderType === 'Delivery' && <>
+          <label>Dirección de entrega<textarea value={address} onChange={event => setAddress(event.target.value)} minLength={5} maxLength={300} required /></label>
+          <div className="location-map-field">
+            <strong>Ubicación de entrega</strong>
+            <LocationMap
+              value={deliveryLocation}
+              origin={menu && menu.latitude != null && menu.longitude != null
+                ? { latitude: menu.latitude, longitude: menu.longitude }
+                : null}
+              searchAreaCity={customerSession?.city}
+              searchAreaDepartment={customerSession?.department}
+              searchAreaCountry={customerSession?.country}
+              requireSearchArea
+              detectionRequest={deliveryDetectionRequest}
+              onSearchAreaSave={customerSession ? saveCustomerSearchArea : undefined}
+              onChange={setDeliveryLocation}
+            />
+          </div>
+        </>}
         <div className="customer-total"><span>Total</span><strong>{money(total)}</strong></div>
-        <button className="button primary full" type="submit" disabled={busy || cart.length === 0}>{busy ? 'Enviando…' : 'Enviar pedido'}</button>
+        <button className="button primary full" type="submit" disabled={busy || cart.length === 0 || !customerSession}>{busy ? 'Enviando…' : 'Enviar pedido'}</button>
         <p className="secure-note">El pago no se procesa en línea; se coordina al recoger o recibir el pedido.</p>
       </form> : <form className="customer-cart customer-reservation-form" onSubmit={event => void submitReservation(event)}>
         <div className="cart-title"><div><p className="eyebrow">TU VISITA</p><h2>Solicitar reserva</h2></div></div>
@@ -3098,36 +4791,30 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
         <p className="muted">Tu reserva queda confirmada al instante{emailEnabled ? ' y te enviamos el aviso por correo si dejas tu dirección' : ''}.</p>
         {customerSession
           ? <div className="customer-profile-summary"><strong>Reserva para {customerSession.name}</strong><span>{customerSession.phone} · {customerSession.email}</span></div>
-          : <><label>Nombre<input autoComplete="name" value={name} onChange={event => setName(event.target.value)} maxLength={120} required /></label>
-            <label>Teléfono<input type="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} maxLength={30} placeholder="+57 300 123 4567" required /></label>
-            {emailEnabled && <label>Correo (opcional)<input type="email" autoComplete="email" value={reservationEmail} onChange={event => setReservationEmail(event.target.value)} maxLength={254} placeholder="Para enviarte la confirmación" /></label>}
-            <label className="remember-contact"><input type="checkbox" checked={rememberContact} onChange={event => setRememberContact(event.target.checked)} /> Recordar mis datos en este dispositivo</label></>}
-        <label>Fecha y hora<input id="reservation-datetime" type="datetime-local" value={reservationDateTime} min={localDateTimeInput(new Date(Date.now() + 30 * 60_000))} max={localDateTimeInput(new Date(Date.now() + 180 * 24 * 60 * 60_000))} onChange={event => setReservationDateTime(event.target.value)} required /></label>
+          : <div className="customer-profile-summary customer-reservation-login">
+              <strong>Necesitas iniciar sesión para reservar</strong>
+              <span>Tu cuenta permitirá ver y cancelar tus reservas.</span>
+              <a className="button primary" href={`/cliente?return=${encodeURIComponent(window.location.pathname + window.location.search)}`} onClick={goToCustomerLogin}>Iniciar sesión</a>
+            </div>}
+        <label>Fecha y hora<input id="reservation-datetime" type="datetime-local" value={reservationDateTime} min={localDateTimeInput(new Date(Date.now() + 30 * 60_000))} max={localDateTimeInput(new Date(Date.now() + 180 * 24 * 60 * 60_000))} onChange={event => void changeReservationDateTime(event.target.value)} disabled={reservationLockBusy} required /></label>
         <label>Personas<input type="number" min="1" max="20" value={reservationPartySize} onChange={event => setReservationPartySize(event.target.value)} required /></label>
         {selectedTableId && <div className="reservation-selected-table">
           <span>Mesa seleccionada</span>
           <strong>{publicFloorPlan.tables.find(table => table.id === selectedTableId)?.name}</strong>
-          <button type="button" className="text-button" onClick={() => setSelectedTableId(null)}>Cambiar</button>
+          <button type="button" className="text-button" onClick={() => void clearSelectedReservationTable()} disabled={reservationLockBusy}>Cambiar</button>
         </div>}
         <label>Nota para el restaurante (opcional)<textarea value={reservationNotes} onChange={event => setReservationNotes(event.target.value)} maxLength={500} placeholder="Por ejemplo, una silla para bebé" /></label>
-        <button className="button primary full" type="submit" disabled={busy}>{busy ? 'Enviando…' : 'Solicitar reserva'}</button>
+        <button className="button primary full" type="submit" disabled={busy || reservationLockBusy || !customerSession}>{busy ? 'Enviando…' : 'Solicitar reserva'}</button>
         <p className="secure-note">La mesa se bloquea desde una hora antes hasta una hora después; deja al menos dos horas entre reservas de la misma mesa.</p>
       </form>}
       </div>
     </>}
-    {customerSession && <section className="customer-orders">
-      <div className="section-heading"><div><p className="eyebrow">TU CUENTA</p><h2>Mis reservas</h2><p className="muted">Tus reservas confirmadas en este restaurante.</p></div>
-        <button type="button" className="button secondary" onClick={() => void loadCustomerReservations(customerSession.token)} disabled={reservationsBusy}>{reservationsBusy ? 'Actualizando…' : 'Actualizar'}</button>
-      </div>
-      <div className="customer-orders-list">
-        {customerReservations.map(reservation => <article className="customer-order-card" key={reservation.id}>
-          <div className="customer-order-heading"><div><strong>{reservation.tableName || 'Mesa por asignar'}</strong><span>{new Date(reservation.requestedAt).toLocaleString('es')}</span></div><b>{reservation.partySize} personas</b></div>
-          {reservation.notes && <p>{reservation.notes}</p>}
-          <div><span className="status-pill">{reservationStatusLabels[reservation.status]}</span></div>
-        </article>)}
-        {!reservationsBusy && customerReservations.length === 0 && <p className="muted">Todavía no tienes reservas asociadas a esta cuenta.</p>}
-      </div>
-    </section>}
+    {customerSession && <CustomerReservationsDashboard
+      reservations={customerReservations}
+      busy={reservationsBusy}
+      onRefresh={() => void loadCustomerReservations(customerSession.token)}
+      scopeText="Tus reservas en este restaurante, separadas por estado."
+    />}
     {customerSession && <section className="customer-orders">
       <div className="section-heading"><div><p className="eyebrow">TU CUENTA</p><h2>Mis pedidos</h2><p className="muted">Solo tú puedes consultar los pedidos enviados desde esta cuenta.</p></div>
         <button type="button" className="button secondary" onClick={() => void loadCustomerOrders(customerSession.token)} disabled={ordersBusy}>{ordersBusy ? 'Actualizando…' : 'Actualizar'}</button>
@@ -3136,13 +4823,16 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
         {customerOrders.map(order => <article className="customer-order-card" key={order.id}>
           <div className="customer-order-heading"><div><strong>{order.restaurantName ? `${order.restaurantName} · ` : ''}Pedido n.º {order.number}</strong><span>{new Date(order.createdAt).toLocaleString('es')}</span></div><b>{money(order.total)}</b></div>
           <p>{order.items.map(item => `${item.quantity} × ${item.name}`).join(', ')}</p>
-          {order.fulfillmentDetails && <small>Entrega: {order.fulfillmentDetails}</small>}
+          <OrderTracking order={order} />
           <div><span className="status-pill">{statusLabels[order.status]}</span><span>{order.isPaid ? 'Pagado' : 'Pago pendiente'}</span></div>
         </article>)}
         {!ordersBusy && customerOrders.length === 0 && <p className="muted">Todavía no tienes pedidos asociados a esta cuenta.</p>}
       </div>
     </section>}
     <footer className="customer-footer">Menú digital · Mesa Cloud</footer>
+    {reservationToast && <div className="reservation-toast reservation-toast-warning" role="status" aria-live="polite">
+      <span aria-hidden="true">!</span>{reservationToast}
+    </div>}
   </main>
 }
 
@@ -3161,6 +4851,7 @@ function CustomerAccountPortal() {
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
+  const [locationArea, setLocationArea] = useState<LocationArea>({ city: '', department: '', country: '' })
   const [restaurants, setRestaurants] = useState<PublicRestaurant[]>([])
   const [knownRestaurants, setKnownRestaurants] = useState<CustomerRestaurant[]>([])
   const [orders, setOrders] = useState<Order[]>([])
@@ -3211,6 +4902,11 @@ function CustomerAccountPortal() {
   useEffect(() => {
     if (session) void loadAccountData(session.token)
   }, [session, loadAccountData])
+  useEffect(() => {
+    if (!session) return
+    const timer = window.setInterval(() => void loadAccountData(session.token), 30_000)
+    return () => window.clearInterval(timer)
+  }, [session, loadAccountData])
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -3223,10 +4919,14 @@ function CustomerAccountPortal() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(authMode === 'register'
-          ? { name, phone, email, password }
+          ? { name, phone, email, password, ...locationArea }
           : { email, password })
       })
       const result = await response.json().catch(() => null) as Partial<CustomerSession> & { error?: string; title?: string; errors?: Record<string, string[]> } | null
+      if (response.status === 409 && authMode === 'register') {
+        setAuthMode('login')
+        throw new Error('Ese correo ya tiene una cuenta. Inicia sesión con tu contraseña.')
+      }
       if (!response.ok)
         throw new Error(result?.error || result?.title || Object.values(result?.errors || {}).flat().join(' ') || 'No se pudo validar la cuenta.')
       if (!result?.token || !result.accountId || !result.email || !result.name || !result.phone)
@@ -3236,7 +4936,10 @@ function CustomerAccountPortal() {
         accountId: result.accountId,
         email: result.email,
         name: result.name,
-        phone: result.phone
+        phone: result.phone,
+        city: result.city ?? null,
+        department: result.department ?? null,
+        country: result.country ?? null
       }
       setSession(newSession)
       let sessionSaved = true
@@ -3249,6 +4952,9 @@ function CustomerAccountPortal() {
       setMessage(sessionSaved
         ? authMode === 'register' ? 'Tu cuenta global está lista para usar en distintos restaurantes.' : 'Iniciaste sesión correctamente.'
         : 'Iniciaste sesión, pero el navegador no pudo guardar la sesión; permanecerá activa solo hasta que cierres esta pestaña.')
+      const returnUrl = new URLSearchParams(window.location.search).get('return')
+      if (returnUrl?.startsWith('/'))
+        window.location.href = returnUrl
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No se pudo validar la cuenta.')
     } finally {
@@ -3277,8 +4983,8 @@ function CustomerAccountPortal() {
       <div><p className="eyebrow">CUENTA GLOBAL</p><h1>{session ? `Hola, ${session.name}` : 'Encuentra tu próximo pedido'}</h1></div>
       <div className="customer-account-menu">
         {session
-          ? <button type="button" className="button secondary" onClick={signOut}>Cerrar sesión</button>
-          : <span className="customer-header-note">Puedes explorar sin cuenta</span>}
+          ? <><a className="button secondary restaurant-login-link" href="/">Acceso del restaurante</a><button type="button" className="button secondary" onClick={signOut}>Cerrar sesión</button></>
+          : <><span className="customer-header-note">Puedes explorar sin cuenta</span><a className="button secondary restaurant-login-link" href="/">Acceso del restaurante</a></>}
       </div>
     </header>
     {error && <div className="alert error" role="alert">{error}</div>}
@@ -3308,33 +5014,36 @@ function CustomerAccountPortal() {
       {authMode === 'register' && <>
         <label>Nombre<input autoComplete="name" value={name} onChange={event => setName(event.target.value)} maxLength={120} required /></label>
         <label>Teléfono<input type="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} maxLength={30} placeholder="+57 300 123 4567" required /></label>
+        <LocationAreaFields
+          className="customer-location-area-fields"
+          value={locationArea}
+          onChange={setLocationArea}
+        />
       </>}
       <label>Correo electrónico<input type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} maxLength={254} required /></label>
-      <label>Contraseña<input type="password" autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} value={password} onChange={event => setPassword(event.target.value)} minLength={authMode === 'register' ? 12 : undefined} maxLength={256} required /></label>
-      {authMode === 'register' && <p className="secure-note">Una sola cuenta global para usar en distintos restaurantes. Usa al menos 12 caracteres.</p>}
+      <label>Contraseña<PasswordInput autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} value={password} onChange={event => setPassword(event.target.value)} minLength={authMode === 'register' ? 12 : undefined} maxLength={256} required /></label>
+      {authMode === 'register' && <p className="secure-note">Haz clic en país, departamento o ciudad para desplegar opciones, o escribe para filtrarlas. El departamento es opcional; las direcciones se buscan con Photon/OpenStreetMap. Usa al menos 12 caracteres.</p>}
       <button className="button primary" type="submit" disabled={busy}>{busy ? 'Validando…' : authMode === 'register' ? 'Crear cuenta' : 'Iniciar sesión'}</button>
     </form>}
     <section className="customer-orders customer-directory-section" id="customer-restaurants">
       <div className="section-heading"><div><p className="eyebrow">DIRECTORIO</p><h2>Encuentra tu próximo favorito</h2><p className="muted">Explora los menús sin iniciar sesión. Puedes hacer pedidos como invitado.</p></div></div>
       <div className="customer-directory-grid">
         {visibleRestaurants.map(restaurant => <article className="customer-directory-card" key={restaurant.id}>
-          <div className="directory-card-copy"><span className="directory-card-icon" aria-hidden="true">{restaurant.isKnown ? '♥' : '✦'}</span><div><p className="eyebrow">{restaurant.isKnown ? 'YA LO CONOCES' : 'MENÚ PÚBLICO'}</p><h3>{restaurant.name}</h3><span className="directory-card-hint">Mira qué hay para pedir hoy</span></div></div>
-          <a className="button primary" href={`/?menu=${encodeURIComponent(restaurant.id)}`}>Ver menú <span aria-hidden="true">→</span></a>
+          <div className="directory-card-copy"><span className="directory-card-icon" aria-hidden="true">{restaurant.isKnown ? '♥' : '✦'}</span><div><p className="eyebrow">{restaurant.isKnown ? 'YA LO CONOCES' : 'MENÚ PÚBLICO'}</p><h3>{restaurant.name}</h3><span className="directory-card-hint">{restaurant.address || 'Mira qué hay para pedir hoy'}</span></div></div>
+          <div className="directory-card-actions">
+            <a className="button secondary" href={`/?menu=${encodeURIComponent(restaurant.id)}&intent=reservation`}>Reservar mesa</a>
+            <a className="button primary" href={`/?menu=${encodeURIComponent(restaurant.id)}`}>Ver menú <span aria-hidden="true">→</span></a>
+          </div>
         </article>)}
         {!directoryLoading && !loading && visibleRestaurants.length === 0 && <p className="muted">Aún no hay restaurantes publicados. También puedes abrir un menú usando el enlace que te compartieron.</p>}
       </div>
     </section>
-    {session && <section className="customer-orders">
-      <div className="section-heading"><div><p className="eyebrow">TU CUENTA</p><h2>Mis reservas</h2><p className="muted">Tus reservas confirmadas en todos los restaurantes.</p></div></div>
-      <div className="customer-orders-list">
-        {reservations.map(reservation => <article className="customer-order-card" key={reservation.id}>
-          <div className="customer-order-heading"><div><strong>{reservation.restaurantName || 'Restaurante'}{reservation.tableName ? ` · ${reservation.tableName}` : ''}</strong><span>{new Date(reservation.requestedAt).toLocaleString('es')}</span></div><b>{reservation.partySize} personas</b></div>
-          {reservation.notes && <p>{reservation.notes}</p>}
-          <div><span className="status-pill">{reservationStatusLabels[reservation.status]}</span></div>
-        </article>)}
-        {!loading && reservations.length === 0 && <p className="muted">Todavía no tienes reservas asociadas a esta cuenta.</p>}
-      </div>
-    </section>}
+    {session && <CustomerReservationsDashboard
+      reservations={reservations}
+      busy={loading}
+      scopeText="Tus reservas en todos los restaurantes, separadas por estado."
+      showRestaurant
+    />}
     {session && <section className="customer-orders">
       <div className="section-heading"><div><p className="eyebrow">TU CUENTA</p><h2>Mis pedidos</h2><p className="muted">Solo aparecen pedidos enviados mientras tenías sesión iniciada.</p></div>
         <button type="button" className="button secondary" onClick={() => void loadAccountData(session.token)} disabled={loading}>{loading ? 'Actualizando…' : 'Actualizar'}</button>
@@ -3343,6 +5052,7 @@ function CustomerAccountPortal() {
         {orders.map(order => <article className="customer-order-card" key={order.id}>
           <div className="customer-order-heading"><div><strong>{order.restaurantName || 'Restaurante'} · pedido n.º {order.number}</strong><span>{new Date(order.createdAt).toLocaleString('es')}</span></div><b>{money(order.total)}</b></div>
           <p>{order.items.map(item => `${item.quantity} × ${item.name}`).join(', ')}</p>
+          <OrderTracking order={order} />
           <div><span className="status-pill">{statusLabels[order.status]}</span><span>{order.isPaid ? 'Pagado' : 'Pago pendiente'}</span></div>
         </article>)}
         {!loading && orders.length === 0 && <p className="muted">Todavía no tienes pedidos asociados a esta cuenta.</p>}

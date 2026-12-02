@@ -1,8 +1,8 @@
 {
   "backend/Restaurant.Api.Tests/CoreRulesTests.cs": {
-    "mtime": 1795099203.8052921,
-    "seen": 1795099544.7958055,
-    "ast_hash": "63880d18884a5893f3ba5f04eff55a02",
+    "mtime": 1795731671.6611598,
+    "seen": 1796226176.3340957,
+    "ast_hash": "3fa51773a52d9d9c2a79e907bed7b6b2",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api.Tests/Restaurant.Api.Tests.csproj": {
@@ -12,9 +12,9 @@
     "semantic_hash": "cec51f80ac04a995e9f4bd15188a2e12"
   },
   "backend/Restaurant.Api/Program.cs": {
-    "mtime": 1795122331.0869207,
-    "seen": 1795122602.1839309,
-    "ast_hash": "9b7c3cd9b592cf688fc272ee7aca3aae",
+    "mtime": 1796225553.288473,
+    "seen": 1796226176.3341517,
+    "ast_hash": "d619f895bc455a7dbdd92fc1a9e2d514",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Restaurant.Api.csproj": {
@@ -37,22 +37,22 @@
     "semantic_hash": "a7ef4162e2dda47b24db9835badbf3f4"
   },
   "frontend/package.json": {
-    "mtime": 1792950384.957002,
-    "seen": 1795023244.2236536,
-    "ast_hash": "a06b7960d4e37bed1f04a2e49ce8639e",
-    "semantic_hash": "a06b7960d4e37bed1f04a2e49ce8639e"
+    "mtime": 1795727928.6147408,
+    "seen": 1796226176.3343084,
+    "ast_hash": "41fb472b7912cb98422b7b39bffcc662",
+    "semantic_hash": ""
   },
   "frontend/src/App.tsx": {
-    "mtime": 1795099203.80674,
-    "seen": 1795099544.7972867,
-    "ast_hash": "08126026ae6c630aa221c299c9780d39",
+    "mtime": 1795747938.9268482,
+    "seen": 1796226176.3343108,
+    "ast_hash": "d81c2836cf2933b80744badb68cbfa40",
     "semantic_hash": ""
   },
   "frontend/src/main.tsx": {
-    "mtime": 1792950136.7544885,
-    "seen": 1795023244.2238142,
-    "ast_hash": "621bd242e5e42d5696e3a5316118c7c5",
-    "semantic_hash": "621bd242e5e42d5696e3a5316118c7c5"
+    "mtime": 1795728127.118443,
+    "seen": 1796226176.3343127,
+    "ast_hash": "4ece60633aed2b5282de33167debbbef",
+    "semantic_hash": ""
   },
   "frontend/tsconfig.json": {
     "mtime": 1792950384.960002,
@@ -67,9 +67,9 @@
     "semantic_hash": "a4387feeddfd69f8a4ead7b66a33c11c"
   },
   "package.json": {
-    "mtime": 1795035133.9966917,
-    "seen": 1795035213.2121785,
-    "ast_hash": "3e6a57a57ef18f32df407c71f97ca4f1",
+    "mtime": 1795696088.7030532,
+    "seen": 1796226176.3343966,
+    "ast_hash": "15cfe2a204291c7bf8f8d573392c677f",
     "semantic_hash": ""
   },
   "scripts/dev-api.mjs": {
@@ -85,9 +85,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795099343.247563,
-    "seen": 1795099544.7976277,
-    "ast_hash": "8ea192da8c4db27f38414d46fc889605",
+    "mtime": 1795884046.1897871,
+    "seen": 1796226176.33466,
+    "ast_hash": "9bc2fe608af9b1a829738087a71b4f9a",
     "semantic_hash": ""
   },
   "frontend/index.html": {
@@ -105,91 +105,91 @@
   "backend/Restaurant.Api/Migrations/001_initial_schema.sql": {
     "mtime": 1792950182.903316,
     "seen": 1795053644.894023,
-    "ast_hash": "012b4b367825269bb6225caa25ef66ce",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/002_tenant_isolation.sql": {
     "mtime": 1793138685.6534925,
     "seen": 1795053644.8940308,
-    "ast_hash": "1ca72ffd2991c97325f89c8b90dfb776",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/003_table_floor_plan.sql": {
     "mtime": 1793157842.2926803,
     "seen": 1795053644.8940368,
-    "ast_hash": "3a1f1c6f787393dcbc14cc948ad63dbc",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/004_floor_plan_objects.sql": {
     "mtime": 1793158069.8556082,
     "seen": 1795053644.8940415,
-    "ast_hash": "329b2f890110550a66da898eab8865e8",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/005_table_rooms.sql": {
     "mtime": 1793158274.817523,
     "seen": 1795053644.8940463,
-    "ast_hash": "7f90e2114b8824910640438fe522b3b3",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/006_table_floor_visibility.sql": {
     "mtime": 1793988770.2832131,
     "seen": 1795053644.8940587,
-    "ast_hash": "823b60972c27149199326d7cee3737f7",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/007_customer_orders.sql": {
     "mtime": 1794407029.5631182,
     "seen": 1795053644.8940635,
-    "ast_hash": "04a8c99cd7848475381c45b145420a41",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/008_customer_accounts.sql": {
     "mtime": 1794433658.7586427,
     "seen": 1795053644.8940675,
-    "ast_hash": "25a12676a2e1e66e6a930c3d170e7b2c",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/009_global_customer_accounts.sql": {
     "mtime": 1794435470.3133183,
     "seen": 1795053644.8940723,
-    "ast_hash": "0e14da4c55f753287631c227ef51c839",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/010_customer_reservations.sql": {
     "mtime": 1794886779.4708338,
     "seen": 1795053644.8940773,
-    "ast_hash": "e0c086ef3c94712d7a9d7440a92ae9d8",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/011_public_order_idempotency.sql": {
     "mtime": 1794887105.3176816,
     "seen": 1795053644.8940816,
-    "ast_hash": "ce707186b479cf8283297bead1532e0e",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/012_customer_dine_in_orders.sql": {
     "mtime": 1794941241.0576856,
     "seen": 1795053644.8940861,
-    "ast_hash": "7ed3fdb56c1b12dea911e992c2ced294",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/013_reservation_table_selection.sql": {
     "mtime": 1794951037.9483619,
     "seen": 1795053644.8940907,
-    "ast_hash": "d61d2b9ad5e944c415d5447c1cbec3f0",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/014_manual_table_occupancy.sql": {
     "mtime": 1794988102.7455375,
     "seen": 1795053644.8940976,
-    "ast_hash": "0a447488e5d5444bc3b7d592748452d1",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/015_staff_reservations.sql": {
     "mtime": 1795030826.3443193,
     "seen": 1795053644.894103,
-    "ast_hash": "484106e52a96066b723712baa8cbefd6",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "scripts/isolation-check.mjs": {
@@ -213,13 +213,13 @@
   "backend/Restaurant.Api/Migrations/016_custom_roles.sql": {
     "mtime": 1795055024.387868,
     "seen": 1795095956.4219658,
-    "ast_hash": "c124aea2f739ee66e748d092d1a0a249",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "scripts/cleanup-test-data.sh": {
-    "mtime": 1795099496.5626504,
-    "seen": 1795099544.7975447,
-    "ast_hash": "37f2dd52e6abef83c0d38897eceb42df",
+    "mtime": 1796225624.906146,
+    "seen": 1796226176.3344023,
+    "ast_hash": "f634a9232176d5c019746a042feb2d7f",
     "semantic_hash": ""
   },
   "scripts/email-check.mjs": {
@@ -237,13 +237,259 @@
   "backend/Restaurant.Api/Migrations/017_user_active.sql": {
     "mtime": 1795096658.5193837,
     "seen": 1795099550.1912563,
-    "ast_hash": "e084f115e901196bb88da3e6b7407fee",
+    "ast_hash": "",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/018_reservation_contact_email.sql": {
+    "mtime": 1795099203.7797394,
+    "seen": 1795122604.4853122,
+    "ast_hash": "",
+    "semantic_hash": ""
+  },
+  "scripts/cleanup-test-data-admin.sql": {
+    "mtime": 1795099519.4647546,
+    "seen": 1795122604.4853537,
+    "ast_hash": "",
+    "semantic_hash": ""
+  },
+  ".github/workflows/ci.yml": {
+    "mtime": 1795220219.8288884,
+    "seen": 1796226176.334088,
+    "ast_hash": "e50e1eac88df4a6820c73c0616c005ac",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/build.gradle": {
+    "mtime": 1795696112.6607687,
+    "seen": 1796226176.3342848,
+    "ast_hash": "b48dc57ce0e6ca267080d0c5fea79d44",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/capacitor.build.gradle": {
+    "mtime": 1795731827.333504,
+    "seen": 1796226176.3342876,
+    "ast_hash": "b50d72fdc77218a4350cc5cd6ca4fcd4",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/androidTest/java/com/getcapacitor/myapp/ExampleInstrumentedTest.java": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.33429,
+    "ast_hash": "fbaf7cc870c663eb52dcf218531c439d",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/java/com/mesacloud/app/MainActivity.java": {
+    "mtime": 1795696112.6557689,
+    "seen": 1796226176.3342924,
+    "ast_hash": "5c96be33972e4d4053585fe623bf8878",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/test/java/com/getcapacitor/myapp/ExampleUnitTest.java": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3342946,
+    "ast_hash": "e91b4501c14da821682fa5c26a16d616",
+    "semantic_hash": ""
+  },
+  "frontend/android/build.gradle": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3342962,
+    "ast_hash": "edcd663b51acb2986e22ef151e00036f",
+    "semantic_hash": ""
+  },
+  "frontend/android/capacitor.settings.gradle": {
+    "mtime": 1795731827.332504,
+    "seen": 1796226176.3342984,
+    "ast_hash": "325d843a6bc2e42188fbc0ef53f56fb1",
+    "semantic_hash": ""
+  },
+  "frontend/android/gradlew": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3343005,
+    "ast_hash": "f092910dfa8e47c5a37a452c3f6baf8a",
+    "semantic_hash": ""
+  },
+  "frontend/android/settings.gradle": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3343022,
+    "ast_hash": "f6cd925b3f859e23c3d819fe2459e0e4",
+    "semantic_hash": ""
+  },
+  "frontend/android/variables.gradle": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.334304,
+    "ast_hash": "7f844007d51d16140dbd0903de821b18",
+    "semantic_hash": ""
+  },
+  "frontend/capacitor.config.ts": {
+    "mtime": 1795696597.4570928,
+    "seen": 1796226176.3343058,
+    "ast_hash": "4557b054f9cea81d7639fd731a177597",
+    "semantic_hash": ""
+  },
+  "render.yaml": {
+    "mtime": 1796225935.09022,
+    "seen": 1796226176.3343992,
+    "ast_hash": "4a02f4a8fbefcb0a56c901c77dc02e42",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/drawable-land-hdpi/splash.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347023,
+    "ast_hash": "f7a80786dd355bd39014e58027aa6e19",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/drawable-land-mdpi/splash.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347046,
+    "ast_hash": "acc976d4a36479233371a53021525c0c",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/drawable-land-xhdpi/splash.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347068,
+    "ast_hash": "b8c72969bc1f78aab71a76035360d4af",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/drawable-land-xxhdpi/splash.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347087,
+    "ast_hash": "f87e988387b07d843905f38b084929fb",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/drawable-land-xxxhdpi/splash.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347108,
+    "ast_hash": "055a69553b16b0bf5f72094a2e459fc7",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/drawable-port-hdpi/splash.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347127,
+    "ast_hash": "5eb10d16c81338abe8bbc033d49638a8",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/drawable-port-mdpi/splash.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347147,
+    "ast_hash": "d855a76a5070c8e6fcfd83a27549bdce",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/drawable-port-xhdpi/splash.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347166,
+    "ast_hash": "df100b2a36bdb98b711cca58941728de",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/drawable-port-xxhdpi/splash.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347185,
+    "ast_hash": "2c1b668364e815256f67b71dcdfa4d6e",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/drawable-port-xxxhdpi/splash.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347204,
+    "ast_hash": "b5b1b22b59abe686c1df0d74a423d034",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/drawable/splash.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347223,
+    "ast_hash": "acc976d4a36479233371a53021525c0c",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-hdpi/ic_launcher.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347244,
+    "ast_hash": "1956941339dd5fe36d5c66601c89a08d",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.334726,
+    "ast_hash": "73b1e06d769fa08a9c3b8328cc15fd75",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347282,
+    "ast_hash": "f43e5674865a00186dd76183cf1f2f8e",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-mdpi/ic_launcher.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.33473,
+    "ast_hash": "7ed1b3739b83215d0c4a0b4a7f2dcab4",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347318,
+    "ast_hash": "5b77e8aec8b17eed320a97567c7cb8bf",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347335,
+    "ast_hash": "a49547a32c7d9b529af607b033811d81",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347356,
+    "ast_hash": "5689511ee4e41a367d0342f37ac48bdf",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347373,
+    "ast_hash": "15cdded29b9877ac98c5931024c5da5d",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347394,
+    "ast_hash": "c890fa4af62a63486d5dea62441ce7ab",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347414,
+    "ast_hash": "a3285eeaedda8201f04e7737b9df8421",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347433,
+    "ast_hash": "4e9584ecc16d1fc75afb798688ce576f",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347454,
+    "ast_hash": "14cde87848553e24d7106f56eb8ceb6f",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.334747,
+    "ast_hash": "9e029293ab1ae8e3a6a7b7d0b7177e46",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.334749,
+    "ast_hash": "ed3696b7c52d9747411a475dbe3fa34a",
+    "semantic_hash": ""
+  },
+  "frontend/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png": {
+    "mtime": 1795634240.0,
+    "seen": 1796226176.3347507,
+    "ast_hash": "85addb4159ecd3f76f02fbacd5ec86de",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
-    "mtime": 1792950543.6153123,
-    "seen": 1795035213.2121935,
-    "ast_hash": "45280334afa4875a435b9644a9ebc690",
+    "mtime": 1795727928.9587355,
+    "seen": 1796226176.3347995,
+    "ast_hash": "0af70154024a88a484e1a749d7514584",
     "semantic_hash": ""
   },
   "package-lock.json": {

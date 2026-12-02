@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: restaurant
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-admin-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d restaurant"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ConnectionStrings__RestaurantDb: Host=127.0.0.1;Port=5432;Database=restaurant;Username=mesa_app;Password=ci-test-password
+      Jwt__Key: ci-test-jwt-key-that-is-at-least-32-characters-long
+      ASPNETCORE_URLS: http://127.0.0.1:5080
+      Reports__TimeZone: UTC
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Test backend
+        run: dotnet test backend/Restaurant.Api.Tests/Restaurant.Api.Tests.csproj --configuration Release
+
+      - name: Create non-superuser application role
+        env:
+          PGPASSWORD: ci-postgres-admin-password
+        run: |
+          psql -h 127.0.0.1 -U postgres -d restaurant -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE mesa_app LOGIN PASSWORD 'ci-test-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS; ALTER DATABASE restaurant OWNER TO mesa_app;"
+
+      - name: Run database integration checks
+        run: |
+          dotnet backend/Restaurant.Api/bin/Release/net10.0/Restaurant.Api.dll > /tmp/restaurant-api.log 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true; wait "$api_pid" || true' EXIT
+          api_ready=false
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:5080/health >/dev/null; then
+              api_ready=true
+              break
+            fi
+            if ! kill -0 "$api_pid" 2>/dev/null; then
+              tail -n 100 /tmp/restaurant-api.log
+              break
+            fi
+            sleep 2
+          done
+          if [ "$api_ready" != true ]; then
+            tail -n 100 /tmp/restaurant-api.log
+            exit 1
+          fi
+          node scripts/isolation-check.mjs
+          node scripts/roles-check.mjs

@@ -4,6 +4,8 @@
   "scripts": {
     "dev": "concurrently --kill-others --names API,WEB \"dotenv -e .env -- node scripts/dev-api.mjs\" \"npm --prefix frontend run dev -- --host localhost\"",
     "build": "npm --prefix frontend run build",
+    "android:debug": "npm --prefix frontend run android:debug",
+    "android:release": "npm --prefix frontend run android:release",
     "test:api": "dotnet test backend/Restaurant.Api.Tests/Restaurant.Api.Tests.csproj"
   },
   "devDependencies": {

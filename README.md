@@ -65,10 +65,53 @@ Si la API no está en `http://localhost:5080`, configura `VITE_API_URL` con su d
 
 - Prepara una base de datos PostgreSQL administrada, exige TLS en la cadena de conexión (por ejemplo, `SSL Mode=Require;Trust Server Certificate=false` cuando sea compatible) y guarda `ConnectionStrings__RestaurantDb` y `Jwt__Key` como secretos privados de la aplicación.
 - Ejecuta las migraciones con un propietario dedicado que no sea superusuario y tenga `BYPASSRLS` deshabilitado. Los superusuarios de PostgreSQL omiten RLS.
+- **No uses un pooler en modo transacción** (PgBouncer: el host `-pooler` de Neon o el puerto 6543 de Supabase). La API fija el restaurante con `set_config(..., false)` a nivel de sesión, y con ese pooler una consulta podría ejecutarse con el restaurante de otra conexión. Usa la conexión directa; Npgsql ya agrupa conexiones por su cuenta.
+
+### Base de datos gratis en Neon
+
+1. Crea un proyecto en [neon.tech](https://neon.tech) (plan gratuito, PostgreSQL 17) y copia la cadena de conexión **directa** (sin `-pooler` en el host) del usuario administrador (`neondb_owner`). Ese usuario pertenece a `neon_superuser`, que omite RLS: no lo uses para la API.
+2. Crea el rol y la base de la aplicación:
+
+   ```sh
+   psql "postgresql://neondb_owner:...@ep-xxxx.<región>.aws.neon.tech/neondb?sslmode=require" \
+     -v pwd='<contraseña nueva para mesa_app>' -f scripts/cloud-db-setup.sql
+   ```
+
+   La última consulta debe mostrar `rolsuper = f` y `rolbypassrls = f`.
+3. Configura la API con el rol `mesa_app` y la base `restaurant`:
+
+   ```
+   ConnectionStrings__RestaurantDb="Host=ep-xxxx.<región>.aws.neon.tech;Database=restaurant;Username=mesa_app;Password=...;SSL Mode=Require"
+   ```
+
+4. Arranca la API una vez (crea las tablas) y comprueba el aislamiento con `node scripts/isolation-check.mjs` y `node scripts/roles-check.mjs`. Después borra los restaurantes de prueba con `bash scripts/cleanup-test-data.sh`.
+
+El plan gratuito de Neon suspende la base tras unos minutos sin uso; la primera petición después de eso tarda un poco más.
 - La primera persona registra el restaurante y la cuenta de administrador desde la PWA; no hay credenciales predeterminadas ni usuarios precargados.
 - Publica la API con `dotnet publish backend/Restaurant.Api/Restaurant.Api.csproj -c Release`. Despliega el resultado en un host compatible con ASP.NET Core y configura `ASPNETCORE_URLS` o el puerto del host.
 - Compila la PWA con `VITE_API_URL=https://<api-host> VITE_CURRENCY=<ISO-4217> npm run build` desde `frontend/` y sirve `frontend/dist/` desde un host estático con HTTPS.
 - Configura `CORS__Origins` con el origen HTTPS exacto de la PWA y `Reports__TimeZone` con la zona horaria local del restaurante. Usa HTTPS en ambos hosts.
+
+## Aplicación Android
+
+La app Android empaqueta la interfaz de Mesa Cloud dentro del APK y abre directamente, sin pedir una URL ni abrir el navegador. Requiere Node.js 20+, Java 21+ y Android SDK Platform 35. El proyecto Android queda en `frontend/android/`.
+
+Para probar por USB con la API local, inicia API y PostgreSQL en el computador, configura el túnel ADB y genera el APK:
+
+```sh
+adb reverse tcp:5080 tcp:5080
+VITE_API_URL=http://localhost:5080 npm run android:debug
+```
+
+El APK de depuración se genera en `frontend/android/app/build/outputs/apk/debug/app-debug.apk`. El túnel USB es solo para desarrollo; también debes incluir `https://localhost` en `CORS__Origins` de la API. Para usarla sin computador, publica la API en HTTPS y compila con su dirección fija:
+
+```sh
+VITE_API_URL=https://<api-host> VITE_CURRENCY=USD npm run android:release
+```
+
+La versión release requiere firma con una clave privada propia antes de distribuirse; no guardes contraseñas ni archivos de firma en Git. La app necesita acceso a la API. El permiso Android de ubicación por sí solo no activa el rastreo: la asignación de pedidos a repartidores y el envío/visualización de posiciones GPS requieren su flujo de aplicación y servidor antes de usarlo con repartidores.
+
+Los mapas de ubicaciones usan Leaflet con teselas de OpenStreetMap y se muestran dentro de la PWA y del APK; requieren conexión a Internet. Se pueden ampliar a pantalla completa y el mapa de entrega dispone de más espacio en el formulario. El registro de cliente solicita país, departamento/estado (opcional) y ciudad; al enfocar un campo se despliega su catálogo completo y al escribir se filtra, con departamentos y ciudades dependientes de la selección anterior (CountriesNow). Cada vez que el cliente selecciona “A domicilio”, se intenta detectar su ubicación actual para centrar el mapa, poner el pin inicial y completar país/departamento/ciudad; si no se obtiene GPS se conserva la zona del perfil y, si falta, se intenta con la ubicación del restaurante. La zona y el pin se pueden cambiar manualmente. Las búsquedas de direcciones consideran esa zona y usan Photon/OpenStreetMap. Al elegir un resultado se mueve el pin, que todavía se puede ajustar manualmente. En Configuración → Restaurante, el administrador también puede centrar el punto en la ubicación aproximada del dispositivo. Al elegir domicilio, el cliente puede buscar su dirección, usar su ubicación actual o tocar/arrastrar el marcador para seleccionar el destino; ambas ubicaciones quedan guardadas y aparecen en el seguimiento del pedido, tanto para el cliente como para el restaurante. El botón de ubicación solicita permiso al dispositivo y muestra la precisión estimada; son puntos seleccionados, no la posición GPS en vivo de un repartidor.
 
 ## Roles
 
@@ -81,4 +124,4 @@ Si la API no está en `http://localhost:5080`, configura `VITE_API_URL` con su d
 
 ## Validación
 
-Ejecuta la compilación del frontend con `cd frontend && npm run build`. Valida el backend con `dotnet build backend/Restaurant.Api/Restaurant.Api.csproj` y `dotnet test backend/Restaurant.Api.Tests/Restaurant.Api.Tests.csproj`. En una base de datos de prueba, comprueba manualmente que ocultar una mesa conserve sus pedidos y permita restaurarla tras recargar o cambiar de salón; prueba figuras circulares, rectangulares y triangulares con capacidades pequeñas y grandes; y valida que menús y directorio carguen sin sesión, visibilidad voluntaria del restaurante, cuenta global, pedidos de invitado/autenticados sin duplicación al enviar dos veces, selección entre comer en el restaurante y recoger/domicilio, solicitud/confirmación de reservas, privacidad del historial y distribución móvil en escritorio y tableta.
+La GitHub Action `.github/workflows/ci.yml` compila el frontend, ejecuta las pruebas del backend y valida el aislamiento multi-tenant y la matriz de permisos contra un PostgreSQL temporal en cada push y pull request. Para validarlo localmente, ejecuta la compilación del frontend con `cd frontend && npm run build`. Valida el backend con `dotnet build backend/Restaurant.Api/Restaurant.Api.csproj` y `dotnet test backend/Restaurant.Api.Tests/Restaurant.Api.Tests.csproj`. En una base de datos de prueba, comprueba manualmente que ocultar una mesa conserve sus pedidos y permita restaurarla tras recargar o cambiar de salón; prueba figuras circulares, rectangulares y triangulares con capacidades pequeñas y grandes; y valida que menús y directorio carguen sin sesión, visibilidad voluntaria del restaurante, cuenta global, pedidos de invitado/autenticados sin duplicación al enviar dos veces, selección entre comer en el restaurante y recoger/domicilio, solicitud/confirmación de reservas, privacidad del historial y distribución móvil en escritorio y tableta.

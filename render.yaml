@@ -1,0 +1,36 @@
+# Blueprint de Render (plan gratuito): API .NET en Docker + PWA como sitio estático.
+# La base de datos vive en Neon (ver README, "Base de datos gratis en Neon").
+services:
+  - type: web
+    name: mesa-cloud-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Restaurant.Api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: ConnectionStrings__RestaurantDb   # conexión DIRECTA de Neon (sin -pooler) con el rol mesa_app
+        sync: false
+      - key: Jwt__Key
+        generateValue: true
+      - key: CORS__Origins                     # URL https exacta de mesa-cloud-web
+        sync: false
+      - key: Reports__TimeZone
+        value: UTC                              # cámbiala a la del restaurante, p. ej. America/Bogota
+      - key: PORT
+        value: "8080"
+
+  - type: web
+    name: mesa-cloud-web
+    runtime: static
+    buildCommand: cd frontend && npm ci && npm run build
+    staticPublishPath: ./frontend/dist
+    envVars:
+      - key: VITE_API_URL                      # URL https de mesa-cloud-api, sin barra final
+        sync: false
+      - key: VITE_CURRENCY
+        value: USD
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
