@@ -87,6 +87,25 @@ Si la API no está en `http://localhost:5080`, configura `VITE_API_URL` con su d
 4. Arranca la API una vez (crea las tablas) y comprueba el aislamiento con `node scripts/isolation-check.mjs` y `node scripts/roles-check.mjs`. Después borra los restaurantes de prueba con `bash scripts/cleanup-test-data.sh`.
 
 El plan gratuito de Neon suspende la base tras unos minutos sin uso; la primera petición después de eso tarda un poco más.
+
+### API y PWA gratis en Render
+
+El archivo [render.yaml](render.yaml) es un *Blueprint* de Render que crea dos servicios del plan gratuito a partir de este repositorio:
+
+- `mesa-cloud-api`: la API, construida con [backend/Restaurant.Api/Dockerfile](backend/Restaurant.Api/Dockerfile). Escucha en el puerto 8080, Render comprueba `/health` y la imagen activa `ASPNETCORE_FORWARDEDHEADERS_ENABLED` para que el límite de peticiones por IP vea la IP real del cliente y no la del proxy de Render.
+- `mesa-cloud-web`: la PWA como sitio estático (`npm run build` en `frontend/`), con reescritura de cualquier ruta a `index.html`.
+
+Pasos:
+
+1. Sube el repositorio a GitHub y, en Render, ve a **New → Blueprint**, conecta el repositorio y deja la ruta `render.yaml`.
+2. Rellena las variables que el Blueprint deja en blanco:
+   - `ConnectionStrings__RestaurantDb` (API): **solo** el texto que va entre comillas en `.env.neon`, desde `Host=` hasta `SSL Mode=Require`. No incluyas las comillas ni la línea siguiente: si se cuela `Require"` la API se detiene con `Couldn't set ssl mode`, y si la contraseña es incorrecta, con `28P01: password authentication failed`.
+   - `CORS__Origins` (API): la URL `https://` exacta de la PWA, por ejemplo `https://mesa-cloud-web.onrender.com`.
+   - `VITE_API_URL` (PWA): la URL `https://` de la API, sin barra final, por ejemplo `https://mesa-cloud-api.onrender.com`. Se incrusta al compilar, así que si cambia hay que volver a desplegar la PWA.
+   - `Jwt__Key` la genera Render y `Reports__TimeZone` vale `UTC` por defecto; cámbiala en **Environment** a la zona del restaurante (por ejemplo `America/Bogota`).
+3. Cuando la API responda en `/health`, comprueba el despliegue con `API_URL=https://<api>.onrender.com node scripts/isolation-check.mjs` y borra después los restaurantes de prueba con `ENV_FILE=.env.neon bash scripts/cleanup-test-data.sh`.
+
+Cada `git push` a `main` vuelve a desplegar los dos servicios. En el plan gratuito la API se suspende tras unos 15 minutos sin tráfico y la primera petición siguiente tarda alrededor de un minuto.
 - La primera persona registra el restaurante y la cuenta de administrador desde la PWA; no hay credenciales predeterminadas ni usuarios precargados.
 - Publica la API con `dotnet publish backend/Restaurant.Api/Restaurant.Api.csproj -c Release`. Despliega el resultado en un host compatible con ASP.NET Core y configura `ASPNETCORE_URLS` o el puerto del host.
 - Compila la PWA con `VITE_API_URL=https://<api-host> VITE_CURRENCY=<ISO-4217> npm run build` desde `frontend/` y sirve `frontend/dist/` desde un host estático con HTTPS.
