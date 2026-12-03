@@ -1140,6 +1140,15 @@ function canFitChairs(kind: FloorShape['kind'], seats: number, width: number, he
   return perimeter >= Math.min(seats, 24) * 18
 }
 
+// Una mesa o figura cuyo salón ya no está en el plano (p. ej. el salón por defecto se creó dos veces y
+// ganó el otro) se trata como "sin salón", y el resto del código la coloca en el primer salón en vez de
+// esconderla. Devuelve el mismo array si no hay nada que corregir, para no disparar efectos de más.
+function withExistingRooms<T extends { roomId: string | null }>(items: T[], objects: FloorShape[]): T[] {
+  const roomIds = new Set(objects.filter(item => item.kind === 'room').map(item => item.id))
+  if (roomIds.size === 0 || !items.some(item => item.roomId && !roomIds.has(item.roomId))) return items
+  return items.map(item => item.roomId && !roomIds.has(item.roomId) ? { ...item, roomId: null } : item)
+}
+
 function boundsOverlap(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }, spacing = 32) {
   return a.x < b.x + b.width + spacing &&
     a.x + a.width + spacing > b.x &&
@@ -1870,7 +1879,7 @@ function CustomerReservationsDashboard({ reservations, busy = false, onRefresh, 
 }
 const RESERVATION_BLOCK_MS = 60 * 60_000
 
-function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canReserve, canOccupy, onRefresh, onError }: {
+function TablesPage({ user, tables: rawTables, reservationsTick, canEdit, canManage, canReserve, canOccupy, onRefresh, onError }: {
   user: User
   tables: DiningTable[]
   reservationsTick: number
@@ -1913,7 +1922,7 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
     if (mode !== 'view') return
     void api<{ objects: FloorShape[] }>('/floor-plan', user.token)
       .then(plan => {
-        const loaded = plan.objects || []
+        const loaded = withExistingRooms(plan.objects || [], plan.objects || [])
         setObjects(loaded)
         setActiveRoomId(current => loaded.some(item => item.id === current) ? current : loaded.find(item => item.kind === 'room')?.id || null)
       })
@@ -1938,6 +1947,7 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
     }
   }, [selectedId, user.token])
 
+  const tables = useMemo(() => withExistingRooms(rawTables, objects), [rawTables, objects])
   const rooms = objects.filter(item => item.kind === 'room')
   const activeRoom = rooms.find(room => room.id === activeRoomId) || rooms[0] || null
   const visibleTables = tables.filter(table => table.isVisibleInFloorPlan)
@@ -2242,7 +2252,7 @@ function TablesPage({ user, tables, reservationsTick, canEdit, canManage, canRes
   </section>
 }
 
-function FloorPlanPanel({ user, tables, onRefresh, onError }: {
+function FloorPlanPanel({ user, tables: rawTables, onRefresh, onError }: {
   user: User
   tables: DiningTable[]
   onRefresh: () => void
@@ -2277,6 +2287,11 @@ function FloorPlanPanel({ user, tables, onRefresh, onError }: {
   const drawRef = useRef<{ kind: FloorShape['kind']; startX: number; startY: number } | null>(null)
   const rooms = floorObjects.filter(item => item.kind === 'room')
   const firstRoomId = rooms[0]?.id
+  // Solo cambia cuando cambian los salones (no al mover figuras): el efecto que rehace `placements`
+  // depende de `tables` y borraría lo que aún no se ha guardado.
+  const roomIdsKey = rooms.map(room => room.id).join('|')
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const tables = useMemo(() => withExistingRooms(rawTables, floorObjects), [rawTables, roomIdsKey])
   const activeRoom = rooms.find(room => room.id === activeRoomId) || rooms[0] || null
   const selectedTableData = tables.find(table => table.id === selectedTable) || null
   const visibleTables = tables.filter(table => table.isVisibleInFloorPlan)
@@ -2307,7 +2322,8 @@ function FloorPlanPanel({ user, tables, onRefresh, onError }: {
     void api<{ objects: FloorShape[] }>('/floor-plan', user.token)
       .then(async plan => {
         const pendingPlan = localStorage.getItem(pendingPlanKey)
-        const objects = pendingPlan ? JSON.parse(pendingPlan) as FloorShape[] : plan.objects || []
+        const rawObjects = pendingPlan ? JSON.parse(pendingPlan) as FloorShape[] : plan.objects || []
+        const objects = withExistingRooms(rawObjects, rawObjects)
         if (pendingPlan) {
           setFloorObjects(objects)
           setActiveRoomId(objects.find(item => item.kind === 'room')?.id || null)
@@ -4003,7 +4019,8 @@ function CustomerPortal({ restaurantId }: { restaurantId: string }) {
       })
       .then(plan => {
         if (requestId !== publicFloorPlanRequest.current) return
-        setPublicFloorPlan(plan)
+        const objects = withExistingRooms(plan.objects || [], plan.objects || [])
+        setPublicFloorPlan({ ...plan, objects, tables: withExistingRooms(plan.tables || [], objects) })
         const rooms = (plan.objects || []).filter(item => item.kind === 'room')
         setReservationRoomId(current => rooms.some(room => room.id === current) ? current : rooms[0]?.id || null)
       })

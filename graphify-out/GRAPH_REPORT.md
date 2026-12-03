@@ -1,18 +1,18 @@
 # Graph Report - Restaurante  (2026-12-03)
 
 ## Corpus Check
-- 60 files · ~59,389 words
+- 60 files · ~59,597 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 26 file(s) not represented in the graph (top: .xml 12, (none) 6, .example 2)
 - WARNING: 26 of 116 files seen (22%) have no supported extractor and are missing from this graph entirely. It may look complete while representing only part of the codebase.
 
 ## Summary
-- 778 nodes · 1303 edges · 59 communities (35 shown, 24 thin omitted)
+- 779 nodes · 1307 edges · 75 communities (31 shown, 44 thin omitted)
 - Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 4 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `769d97e2`
+- Built from commit: `6da391fc`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -29,91 +29,107 @@
 - AuthToken.CreateToken
 - package.json
 - Restaurant.Api.Tests.csproj
-- OrderType
+- PublicOrderIdempotency.FindAsync
 - PaymentMethod
 - steps
-- OrderStatus
+- PermissionCache
 - DailyReport
 - FloorPlanPanel
 - CustomerPortal
-- CoreRulesTests.CustomerAccountRules_ValidateEmailAddresses
+- CategoryRequest
 - App
 - CustomerAccountPortal
 - services
 - CustomerPortal
 - isolation-check.mjs
-- List
+- TableLayoutRequest
 - ExampleInstrumentedTest.java
 - LocationMap
 - searchLocationOptions
 - TableReservationCheck
 - UserRole
-- StaffReservationRules.Validate
-- OrderPricing.Calculate
+- CreateUserRequest
+- CustomerLoginResponse
 - com.getcapacitor.BridgeActivity
-- CustomerSearchAreaRules
-- AccountIdentity
+- CustomerReservationStatusRequest
+- CustomerRestaurantResponse
 - dev-api.mjs
-- CoreRulesTests.PasswordHash_VerifiesOnlyTheOriginalPassword
+- CustomerSearchAreaRequest
 - ChangePasswordRequest
 - CurrentAccessResponse
 - CustomerLoginRequest
+- DirectoryVisibilityRequest
 - CustomerRegisterRequest
+- DirectoryVisibilityResponse
+- LoginRequest
 - CustomerSearchAreaResponse
+- LoginResponse
 - EmailSettings
 - isolation-check.mjs
 - email-check.mjs
 - cleanup-test-data.sh
-- Fact
+- MarkFloorShapeAsTableRequest
 - smtp-sink.mjs
-- DateTimeOffset
+- MenuItemRequest
+- PublicRestaurantResponse
+- RegisterRequest
+- ReservationTableLockRequest
+- ReservationTableLockResponse
+- ResetPasswordRequest
+- RestaurantProfileRequest
 - RestaurantProfileResponse
+- RestoreTableRequest
 - TableOccupancyRequest
+- RoleChangeRequest
+- StaffReservationRequest
+- TableRequest
+- TableResponse
+- UserActiveRequest
 
 ## God Nodes (most connected - your core abstractions)
 1. `translateError()` - 42 edges
 2. `api()` - 31 edges
 3. `App()` - 30 edges
-4. `FloorPlanPanel()` - 27 edges
-5. `CustomerPortal()` - 24 edges
+4. `FloorPlanPanel()` - 28 edges
+5. `CustomerPortal()` - 25 edges
 6. `CoreRulesTests` - 21 edges
-7. `compilerOptions` - 19 edges
-8. `TablesPage()` - 18 edges
-9. `EmailSettings` - 13 edges
-10. `LocationMap()` - 13 edges
+7. `TablesPage()` - 19 edges
+8. `compilerOptions` - 19 edges
+9. `LocationMap()` - 13 edges
+10. `EmailSettings` - 13 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `CategoryResponse` --references--> `Guid`  [EXTRACTED]
-  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 25_
-- `CreateOrderLineRequest` --references--> `Guid`  [EXTRACTED]
-  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 12_
-- `CustomerReservationRequest` --references--> `Guid`  [EXTRACTED]
-  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 57_
-- `FloorPlanObject` --references--> `Guid`  [EXTRACTED]
-  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 4_
-- `ReservationEmailData` --references--> `DateTimeOffset`  [EXTRACTED]
-  backend/Restaurant.Api/Program.cs →   _Bridges community 57 → community 48_
+- `CustomerPortal()` --calls--> `toCents()`  [EXTRACTED]
+  frontend/src/App.tsx → frontend/src/App.tsx  _Bridges community 20 → community 23_
+- `CustomerAccountPortal()` --calls--> `money()`  [EXTRACTED]
+  frontend/src/App.tsx → frontend/src/App.tsx  _Bridges community 20 → community 21_
+- `CustomerPortal()` --calls--> `localDateTimeInput()`  [EXTRACTED]
+  frontend/src/App.tsx → frontend/src/App.tsx  _Bridges community 18 → community 23_
+- `parsePhotonResults()` --calls--> `isRecord()`  [EXTRACTED]
+  frontend/src/App.tsx → frontend/src/App.tsx  _Bridges community 28 → community 27_
+- `LocationAreaAutocomplete()` --calls--> `searchLocationOptions()`  [EXTRACTED]
+  frontend/src/App.tsx → frontend/src/App.tsx  _Bridges community 28 → community 21_
 
 ## Import Cycles
 - None detected.
 
-## Communities (59 total, 24 thin omitted)
+## Communities (75 total, 44 thin omitted)
 
 ### Community 0 - "App.tsx"
 Cohesion: 0.04
 Nodes (48): activityLabels, AddressSearchResult, ALL_PERMISSIONS, CartLine, Category, cityCatalogs, Coordinates, CountryCatalogEntry (+40 more)
 
 ### Community 1 - "CoreRulesTests"
-Cohesion: 0.23
-Nodes (3): ContactEmailRules, GeoCoordinateRules, CoreRulesTests
+Cohesion: 0.05
+Nodes (15): AccountIdentity, ContactEmailRules, CustomerAccountRules, CustomerContactRules, CustomerSearchAreaRules, FloorPlanPlacementRules, GeoCoordinateRules, OrderPricing (+7 more)
 
 ### Community 2 - "translateError"
 Cohesion: 0.17
 Nodes (24): changePassword(), api(), checkoutCustomerOrder(), addTable(), restoreTable(), toggleTableOccupancy(), submit(), updateMenuItem() (+16 more)
 
 ### Community 3 - "Guid"
-Cohesion: 0.05
-Nodes (23): CreateUserRequest, CustomerLoginResponse, CustomerRestaurantResponse, KitchenHub, LoginResponse, MarkFloorShapeAsTableRequest, MenuItemRequest, PermissionCache (+15 more)
+Cohesion: 0.08
+Nodes (13): CustomerReservationRequest, CustomerReservationResponse, CustomerResponse, KitchenHub, PermissionClaimsTransformation, PublicOrderIdempotency, PublicReservationHub, ReservationTableLocks (+5 more)
 
 ### Community 4 - "FloorPlanObject"
 Cohesion: 0.24
@@ -128,8 +144,8 @@ Cohesion: 0.10
 Nodes (20): compilerOptions, allowImportingTsExtensions, isolatedModules, jsx, lib, module, moduleDetection, moduleResolution (+12 more)
 
 ### Community 7 - "Program.cs"
-Cohesion: 0.05
-Nodes (17): Audit, CategoryRequest, CustomerReservationStatusRequest, CustomerSearchAreaRequest, Database, DirectoryVisibilityRequest, DirectoryVisibilityResponse, LoginRequest (+9 more)
+Cohesion: 0.09
+Nodes (7): Audit, Database, Program, ReservationDuplicates, ReservationTables, RoleAssignment, RoleStore
 
 ### Community 8 - "db"
 Cohesion: 0.12
@@ -143,9 +159,9 @@ Nodes (13): devDependencies, concurrently@^9.2.1, dotenv-cli@^10.0.0, name, priv
 Cohesion: 0.17
 Nodes (10): net10.0, net10.0, MailKit (5.0.0), Microsoft.AspNetCore.Authentication.JwtBearer (10.0.0), Microsoft.NET.Test.Sdk (17.14.1), Npgsql (10.0.0), xunit (2.9.3), xunit.runner.visualstudio (3.1.5) (+2 more)
 
-### Community 12 - "OrderType"
-Cohesion: 0.14
-Nodes (12): CreateOrderLineRequest, CreateOrderRequest, CustomerCreateOrderRequest, DiscountType, Fixed, Percent, OrderType, Delivery (+4 more)
+### Community 12 - "PublicOrderIdempotency.FindAsync"
+Cohesion: 0.07
+Nodes (28): CategoryResponse, CreateOrderLineRequest, CreateOrderRequest, CustomerCreateOrderRequest, DiscountType, Fixed, Percent, MenuItemResponse (+20 more)
 
 ### Community 13 - "PaymentMethod"
 Cohesion: 0.40
@@ -155,17 +171,13 @@ Nodes (4): CheckoutRequest, PaymentMethod, Card, Cash
 Cohesion: 0.06
 Nodes (34): ASPNETCORE_URLS, ConnectionStrings__RestaurantDb, Jwt__Key, PGPASSWORD, POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER, Reports__TimeZone (+26 more)
 
-### Community 15 - "OrderStatus"
-Cohesion: 0.22
-Nodes (8): OrderStatus, Cancelled, Completed, Pending, Preparing, Ready, Served, UpdateOrderStatusRequest
-
 ### Community 17 - "FloorPlanPanel"
 Cohesion: 0.17
 Nodes (15): boundsOverlap(), canFitChairs(), FloorPlanPanel(), arrangeTables(), cancelPendingFigure(), convertSelectedFigureToTable(), deleteSelectedObject(), finishDrawing() (+7 more)
 
 ### Community 18 - "CustomerPortal"
-Cohesion: 0.24
-Nodes (8): chairPositions(), FitScale(), localDateTimeInput(), TablesPage(), openForm(), selectTable(), submitReservation(), useEmailEnabled()
+Cohesion: 0.21
+Nodes (9): chairPositions(), FitScale(), localDateTimeInput(), TablesPage(), openForm(), selectTable(), submitReservation(), useEmailEnabled() (+1 more)
 
 ### Community 20 - "App"
 Cohesion: 0.13
@@ -186,10 +198,6 @@ Nodes (8): CustomerPortal(), changeReservationDateTime(), clearSelectedReservati
 ### Community 24 - "isolation-check.mjs"
 Cohesion: 0.14
 Nodes (12): adminRole, ALL, call(), cashierRole, failures, future, ghost, matrix (+4 more)
-
-### Community 25 - "List"
-Cohesion: 0.17
-Nodes (6): CategoryResponse, MenuItemResponse, PublicMenuResponse, RoleRequest, TableLayoutRequest, TablePlacementRequest
 
 ### Community 27 - "LocationMap"
 Cohesion: 0.24
@@ -227,37 +235,29 @@ Nodes (7): failures, inbox(), noMailFor(), run, tables, tzAt, waitFor()
 Cohesion: 0.29
 Nodes (7): get(), PGDATABASE, PGHOST, PGPASSWORD, PGPORT, PGUSER, cleanup-test-data.sh script
 
-### Community 52 - "Fact"
-Cohesion: 0.18
-Nodes (4): FloorPlanPlacementRules, Permissions, FloorPlanDefaultsTests, PermissionRulesTests
-
 ### Community 53 - "smtp-sink.mjs"
 Cohesion: 0.29
 Nodes (3): httpPort, messages, smtpPort
 
-### Community 57 - "DateTimeOffset"
-Cohesion: 0.14
-Nodes (9): CustomerReservationRequest, CustomerReservationResponse, CustomerResponse, MutableOrderResponse, Items, OrderLineResponse, OrderResponse, ReservationTableLockRequest (+1 more)
-
 ## Knowledge Gaps
-- **48 isolated node(s):** `Ok`, `NotFound`, `OverCapacity`, `Busy`, `Host` (+43 more)
+- **48 isolated node(s):** `MailKit (5.0.0)`, `Microsoft.AspNetCore.Authentication.JwtBearer (10.0.0)`, `Microsoft.NET.Test.Sdk (17.14.1)`, `Npgsql (10.0.0)`, `xunit (2.9.3)` (+43 more)
   These have ≤1 connection - possible missing edges. (Counts symbols only; 338 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **24 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **44 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `EmailSettings` connect `EmailSettings` to `Program.cs`?**
   _High betweenness centrality (0.013) - this node is a cross-community bridge._
-- **What connects `Ok`, `NotFound`, `OverCapacity` to the rest of the system?**
+- **What connects `MailKit (5.0.0)`, `Microsoft.AspNetCore.Authentication.JwtBearer (10.0.0)`, `Microsoft.NET.Test.Sdk (17.14.1)` to the rest of the system?**
   _48 weakly-connected nodes found - possible missing edges._
 - **Should `App.tsx` be split into smaller, more focused modules?**
   _Cohesion score 0.04081632653061224 - nodes in this community are weakly interconnected._
 - **Why does `translateError()` connect `translateError` to `App.tsx`, `FloorPlanPanel`, `CustomerPortal`, `App`, `CustomerPortal`?**
   _High betweenness centrality (0.010) - this node is a cross-community bridge._
-- **Should `Guid` be split into smaller, more focused modules?**
-  _Cohesion score 0.050543637966500146 - nodes in this community are weakly interconnected._
+- **Should `CoreRulesTests` be split into smaller, more focused modules?**
+  _Cohesion score 0.05191146881287726 - nodes in this community are weakly interconnected._
 - **Why does `FloorPlanPanel()` connect `FloorPlanPanel` to `App.tsx`, `translateError`, `CustomerPortal`?**
-  _High betweenness centrality (0.009) - this node is a cross-community bridge._
-- **Should `frontend/package.json` be split into smaller, more focused modules?**
-  _Cohesion score 0.053544494720965306 - nodes in this community are weakly interconnected._
+  _High betweenness centrality (0.010) - this node is a cross-community bridge._
+- **Should `Guid` be split into smaller, more focused modules?**
+  _Cohesion score 0.08141321044546851 - nodes in this community are weakly interconnected._

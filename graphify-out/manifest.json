@@ -43,9 +43,9 @@
     "semantic_hash": ""
   },
   "frontend/src/App.tsx": {
-    "mtime": 1795747938.9268482,
-    "seen": 1796226176.3343108,
-    "ast_hash": "d81c2836cf2933b80744badb68cbfa40",
+    "mtime": 1796316757.407072,
+    "seen": 1796317348.9494898,
+    "ast_hash": "eb63d82e6a9453de63c883f9b22be519",
     "semantic_hash": ""
   },
   "frontend/src/main.tsx": {
@@ -205,9 +205,9 @@
     "semantic_hash": ""
   },
   ".claude/launch.json": {
-    "mtime": 1795095552.5047207,
-    "seen": 1795095952.6480331,
-    "ast_hash": "3b2dcf7490a5fcc1561de9a683e3a443",
+    "mtime": 1796316802.6837246,
+    "seen": 1796317348.9460502,
+    "ast_hash": "34c069c834ef67be5d17ff3655af8719",
     "semantic_hash": ""
   },
   "backend/Restaurant.Api/Migrations/016_custom_roles.sql": {
@@ -484,6 +484,54 @@
     "mtime": 1795634240.0,
     "seen": 1796226176.3347507,
     "ast_hash": "85addb4159ecd3f76f02fbacd5ec86de",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/019_reservation_table_locks.sql": {
+    "mtime": 1795223266.7670946,
+    "seen": 1796316528.6245482,
+    "ast_hash": "bd55d61cae9240769c594d2b241c7f94",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/019_restaurant_location.sql": {
+    "mtime": 1795182962.3594677,
+    "seen": 1796316528.624559,
+    "ast_hash": "c04b2720e513720d9bd86bb77564d03d",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/020_reservation_lock_time_slots.sql": {
+    "mtime": 1795334667.7535257,
+    "seen": 1796316528.624565,
+    "ast_hash": "6ff44add59bdeda07bcd5ae8f4b433c6",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/021_delivery_coordinates.sql": {
+    "mtime": 1795728929.2890184,
+    "seen": 1796316528.624571,
+    "ast_hash": "38e9efc3ec1c89d3d663530d0abb4e30",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/022_customer_search_area.sql": {
+    "mtime": 1795731131.3840208,
+    "seen": 1796316528.6245782,
+    "ast_hash": "d319f4c6ade8a0fd6fa288ca654297cd",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/023_customer_search_department.sql": {
+    "mtime": 1795731671.7921605,
+    "seen": 1796316528.6245914,
+    "ast_hash": "a844857058c670470566e6e892bc22f5",
+    "semantic_hash": ""
+  },
+  "backend/Restaurant.Api/Migrations/024_customer_identity_self_update.sql": {
+    "mtime": 1795733060.5974333,
+    "seen": 1796316528.624596,
+    "ast_hash": "ac8519723c8cb3f5b33eb4b38241b007",
+    "semantic_hash": ""
+  },
+  "scripts/cloud-db-setup.sql": {
+    "mtime": 1796225484.2137322,
+    "seen": 1796316528.6323845,
+    "ast_hash": "19bdf576781444f58f37e736488a3259",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

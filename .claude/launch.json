@@ -9,6 +9,11 @@
         "dev"
       ],
       "port": 3000
+    },
+    {
+      "name": "pwa",
+      "url": "http://localhost:5175",
+      "port": 5175
     }
   ]
 }
