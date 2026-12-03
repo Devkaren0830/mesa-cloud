@@ -1,18 +1,18 @@
-# Graph Report - Restaurante  (2026-12-02)
+# Graph Report - Restaurante  (2026-12-03)
 
 ## Corpus Check
-- 59 files · ~58,683 words
+- 60 files · ~59,389 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 26 file(s) not represented in the graph (top: .xml 12, (none) 6, .example 2)
-- WARNING: 26 of 115 files seen (23%) have no supported extractor and are missing from this graph entirely. It may look complete while representing only part of the codebase.
+- WARNING: 26 of 116 files seen (22%) have no supported extractor and are missing from this graph entirely. It may look complete while representing only part of the codebase.
 
 ## Summary
-- 774 nodes · 1294 edges · 72 communities (33 shown, 39 thin omitted)
+- 778 nodes · 1303 edges · 59 communities (35 shown, 24 thin omitted)
 - Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 4 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `776d4ee3`
+- Built from commit: `769d97e2`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -21,12 +21,12 @@
 - CoreRulesTests
 - translateError
 - Guid
-- RoleChangeRequest
+- FloorPlanObject
 - frontend/package.json
 - compilerOptions
 - Program.cs
 - db
-- TableLayoutRequest
+- AuthToken.CreateToken
 - package.json
 - Restaurant.Api.Tests.csproj
 - OrderType
@@ -36,7 +36,7 @@
 - DailyReport
 - FloorPlanPanel
 - CustomerPortal
-- CreateUserRequest
+- CoreRulesTests.CustomerAccountRules_ValidateEmailAddresses
 - App
 - CustomerAccountPortal
 - services
@@ -48,40 +48,27 @@
 - searchLocationOptions
 - TableReservationCheck
 - UserRole
-- PermissionCache
-- RestoreTableRequest
+- StaffReservationRules.Validate
+- OrderPricing.Calculate
 - com.getcapacitor.BridgeActivity
-- CategoryRequest
-- CustomerLoginResponse
+- CustomerSearchAreaRules
+- AccountIdentity
 - dev-api.mjs
-- MarkFloorShapeAsTableRequest
+- CoreRulesTests.PasswordHash_VerifiesOnlyTheOriginalPassword
 - ChangePasswordRequest
 - CurrentAccessResponse
 - CustomerLoginRequest
-- PublicRestaurantResponse
 - CustomerRegisterRequest
-- LoginResponse
-- CustomerSearchAreaRequest
 - CustomerSearchAreaResponse
-- DirectoryVisibilityRequest
 - EmailSettings
 - isolation-check.mjs
 - email-check.mjs
 - cleanup-test-data.sh
-- AuthToken.CreateToken
+- Fact
 - smtp-sink.mjs
-- DirectoryVisibilityResponse
-- GeoCoordinateRules
-- LoginRequest
-- ReservationTableLockRequest
-- ReservationTableLockResponse
-- ResetPasswordRequest
-- RestaurantProfileRequest
+- DateTimeOffset
 - RestaurantProfileResponse
-- StaffReservationRequest
 - TableOccupancyRequest
-- TableRequest
-- TableResponse
 
 ## God Nodes (most connected - your core abstractions)
 1. `translateError()` - 42 edges
@@ -100,33 +87,37 @@
   backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 25_
 - `CreateOrderLineRequest` --references--> `Guid`  [EXTRACTED]
   backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 12_
-- `CreateUserRequest` --references--> `Guid`  [EXTRACTED]
-  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 19_
-- `CustomerLoginResponse` --references--> `Guid`  [EXTRACTED]
-  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 36_
-- `CustomerRestaurantResponse` --references--> `Guid`  [EXTRACTED]
-  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 7_
+- `CustomerReservationRequest` --references--> `Guid`  [EXTRACTED]
+  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 57_
+- `FloorPlanObject` --references--> `Guid`  [EXTRACTED]
+  backend/Restaurant.Api/Program.cs →   _Bridges community 3 → community 4_
+- `ReservationEmailData` --references--> `DateTimeOffset`  [EXTRACTED]
+  backend/Restaurant.Api/Program.cs →   _Bridges community 57 → community 48_
 
 ## Import Cycles
 - None detected.
 
-## Communities (72 total, 39 thin omitted)
+## Communities (59 total, 24 thin omitted)
 
 ### Community 0 - "App.tsx"
 Cohesion: 0.04
 Nodes (48): activityLabels, AddressSearchResult, ALL_PERMISSIONS, CartLine, Category, cityCatalogs, Coordinates, CountryCatalogEntry (+40 more)
 
 ### Community 1 - "CoreRulesTests"
-Cohesion: 0.05
-Nodes (15): AccountIdentity, ContactEmailRules, CustomerAccountRules, CustomerContactRules, CustomerSearchAreaRules, EmailMessage, FloorPlanPlacementRules, OrderPricing (+7 more)
+Cohesion: 0.23
+Nodes (3): ContactEmailRules, GeoCoordinateRules, CoreRulesTests
 
 ### Community 2 - "translateError"
 Cohesion: 0.17
 Nodes (24): changePassword(), api(), checkoutCustomerOrder(), addTable(), restoreTable(), toggleTableOccupancy(), submit(), updateMenuItem() (+16 more)
 
 ### Community 3 - "Guid"
-Cohesion: 0.07
-Nodes (17): CustomerReservationRequest, CustomerReservationResponse, CustomerResponse, KitchenHub, MutableOrderResponse, Items, OrderLineResponse, OrderResponse (+9 more)
+Cohesion: 0.05
+Nodes (23): CreateUserRequest, CustomerLoginResponse, CustomerRestaurantResponse, KitchenHub, LoginResponse, MarkFloorShapeAsTableRequest, MenuItemRequest, PermissionCache (+15 more)
+
+### Community 4 - "FloorPlanObject"
+Cohesion: 0.24
+Nodes (5): FloorPlanDefaults, FloorPlanDocument, FloorPlanObject, PublicFloorPlanResponse, PublicTableResponse
 
 ### Community 5 - "frontend/package.json"
 Cohesion: 0.05
@@ -137,8 +128,8 @@ Cohesion: 0.10
 Nodes (20): compilerOptions, allowImportingTsExtensions, isolatedModules, jsx, lib, module, moduleDetection, moduleResolution (+12 more)
 
 ### Community 7 - "Program.cs"
-Cohesion: 0.06
-Nodes (12): Audit, CustomerReservationStatusRequest, CustomerRestaurantResponse, Database, MenuItemRequest, Program, RegisterRequest, ReservationDuplicates (+4 more)
+Cohesion: 0.05
+Nodes (17): Audit, CategoryRequest, CustomerReservationStatusRequest, CustomerSearchAreaRequest, Database, DirectoryVisibilityRequest, DirectoryVisibilityResponse, LoginRequest (+9 more)
 
 ### Community 8 - "db"
 Cohesion: 0.12
@@ -197,8 +188,8 @@ Cohesion: 0.14
 Nodes (12): adminRole, ALL, call(), cashierRole, failures, future, ghost, matrix (+4 more)
 
 ### Community 25 - "List"
-Cohesion: 0.13
-Nodes (8): CategoryResponse, FloorPlanDocument, FloorPlanObject, MenuItemResponse, PublicFloorPlanResponse, PublicMenuResponse, PublicTableResponse, RoleRequest
+Cohesion: 0.17
+Nodes (6): CategoryResponse, MenuItemResponse, PublicMenuResponse, RoleRequest, TableLayoutRequest, TablePlacementRequest
 
 ### Community 27 - "LocationMap"
 Cohesion: 0.24
@@ -221,8 +212,8 @@ Cohesion: 0.24
 Nodes (5): apiDir, restart(), root, start(), stop()
 
 ### Community 48 - "EmailSettings"
-Cohesion: 0.08
-Nodes (14): EmailQueue, Reader, Settings, EmailSettings, Enabled, EnableSsl, From, FromName (+6 more)
+Cohesion: 0.07
+Nodes (18): EmailMessage, EmailQueue, Reader, Settings, EmailSettings, Enabled, EnableSsl, From (+10 more)
 
 ### Community 49 - "isolation-check.mjs"
 Cohesion: 0.21
@@ -236,33 +227,37 @@ Nodes (7): failures, inbox(), noMailFor(), run, tables, tzAt, waitFor()
 Cohesion: 0.29
 Nodes (7): get(), PGDATABASE, PGHOST, PGPASSWORD, PGPORT, PGUSER, cleanup-test-data.sh script
 
-### Community 52 - "AuthToken.CreateToken"
+### Community 52 - "Fact"
 Cohesion: 0.18
-Nodes (3): AuthToken, Permissions, PermissionRulesTests
+Nodes (4): FloorPlanPlacementRules, Permissions, FloorPlanDefaultsTests, PermissionRulesTests
 
 ### Community 53 - "smtp-sink.mjs"
 Cohesion: 0.29
 Nodes (3): httpPort, messages, smtpPort
 
+### Community 57 - "DateTimeOffset"
+Cohesion: 0.14
+Nodes (9): CustomerReservationRequest, CustomerReservationResponse, CustomerResponse, MutableOrderResponse, Items, OrderLineResponse, OrderResponse, ReservationTableLockRequest (+1 more)
+
 ## Knowledge Gaps
-- **48 isolated node(s):** `net10.0`, `Microsoft.NET.Test.Sdk (17.14.1)`, `xunit (2.9.3)`, `xunit.runner.visualstudio (3.1.5)`, `Microsoft.NET.Sdk` (+43 more)
-  These have ≤1 connection - possible missing edges. (Counts symbols only; 339 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **39 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **48 isolated node(s):** `Ok`, `NotFound`, `OverCapacity`, `Busy`, `Host` (+43 more)
+  These have ≤1 connection - possible missing edges. (Counts symbols only; 338 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **24 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `EmailSettings` connect `EmailSettings` to `Program.cs`?**
   _High betweenness centrality (0.013) - this node is a cross-community bridge._
-- **What connects `net10.0`, `Microsoft.NET.Test.Sdk (17.14.1)`, `xunit (2.9.3)` to the rest of the system?**
+- **What connects `Ok`, `NotFound`, `OverCapacity` to the rest of the system?**
   _48 weakly-connected nodes found - possible missing edges._
 - **Should `App.tsx` be split into smaller, more focused modules?**
   _Cohesion score 0.04081632653061224 - nodes in this community are weakly interconnected._
 - **Why does `translateError()` connect `translateError` to `App.tsx`, `FloorPlanPanel`, `CustomerPortal`, `App`, `CustomerPortal`?**
   _High betweenness centrality (0.010) - this node is a cross-community bridge._
-- **Should `CoreRulesTests` be split into smaller, more focused modules?**
-  _Cohesion score 0.05297297297297297 - nodes in this community are weakly interconnected._
-- **Why does `FloorPlanPanel()` connect `FloorPlanPanel` to `App.tsx`, `translateError`, `CustomerPortal`?**
-  _High betweenness centrality (0.010) - this node is a cross-community bridge._
 - **Should `Guid` be split into smaller, more focused modules?**
-  _Cohesion score 0.07198748043818466 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.050543637966500146 - nodes in this community are weakly interconnected._
+- **Why does `FloorPlanPanel()` connect `FloorPlanPanel` to `App.tsx`, `translateError`, `CustomerPortal`?**
+  _High betweenness centrality (0.009) - this node is a cross-community bridge._
+- **Should `frontend/package.json` be split into smaller, more focused modules?**
+  _Cohesion score 0.053544494720965306 - nodes in this community are weakly interconnected._

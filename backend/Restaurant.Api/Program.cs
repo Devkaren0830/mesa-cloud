@@ -168,11 +168,13 @@ app.MapPost("/api/auth/register", async (RegisterRequest request, NpgsqlDataSour
     await using var connection = await TenantDatabase.OpenForRestaurantAsync(db, restaurantId);
     await using var transaction = await connection.BeginTransactionAsync();
     await using (var restaurantCommand = new NpgsqlCommand(
-        "INSERT INTO restaurants (id, name) VALUES (@id, @name)",
+        "INSERT INTO restaurants (id, name, floor_plan) VALUES (@id, @name, @plan)",
         connection, transaction))
     {
         restaurantCommand.Parameters.AddWithValue("id", restaurantId);
         restaurantCommand.Parameters.AddWithValue("name", restaurantName);
+        restaurantCommand.Parameters.AddWithValue("plan", NpgsqlDbType.Jsonb,
+            JsonSerializer.Serialize(FloorPlanDefaults.NewRestaurant(), JsonSerializerOptions.Web));
         await restaurantCommand.ExecuteNonQueryAsync();
     }
     await using var userCommand = new NpgsqlCommand("""
@@ -3916,6 +3918,15 @@ public sealed record TableResponse(
 public sealed record ReservationTableLockResponse(Guid TableId, int RemainingSeconds, string? Error = null);
 public sealed record FloorPlanObject(Guid Id, string Kind, int X, int Y, int Width, int Height, string? Label, Guid? RoomId = null, Guid? TableId = null, int? Seats = null);
 public sealed record FloorPlanDocument(List<FloorPlanObject>? Objects);
+
+/// <summary>Plano con el que nace un restaurante: un único salón, del mismo tamaño que el que crea el editor del frontend.</summary>
+public static class FloorPlanDefaults
+{
+    public const string DefaultRoomLabel = "Salón principal";
+
+    public static FloorPlanDocument NewRestaurant() =>
+        new([new FloorPlanObject(Guid.NewGuid(), "room", 28, 30, 1040, 620, DefaultRoomLabel)]);
+}
 public sealed record CreateOrderRequest(OrderType Type, Guid? TableId, List<CreateOrderLineRequest> Items, DiscountType? DiscountType = null, decimal DiscountValue = 0);
 public sealed record CreateOrderLineRequest(Guid MenuItemId, int Quantity, string? Notes);
 public sealed record OrderLineResponse(Guid MenuItemId, string Name, int Quantity, decimal UnitPrice, string Notes);

@@ -50,7 +50,7 @@ async function register(label) {
     process.exit(2)
   }
   logTestRestaurant(r.json.restaurantId)
-  return { token: r.json.token, restaurantId: r.json.restaurantId, username, password }
+  return { token: r.json.token, restaurantId: r.json.restaurantId, restaurantName: `ZZ Aislamiento ${label} ${run}`, username, password }
 }
 
 const A = await register('A')
@@ -137,6 +137,21 @@ const publicA = await call('GET', `/api/public/${A.restaurantId}/menu`)
 check('Menú público de A sí incluye su plato', publicA.status === 200 && JSON.stringify(publicA.json).includes('Plato secreto de A'))
 const planB = await call('GET', `/api/public/${B.restaurantId}/floor-plan`)
 check('Plano público de B no incluye mesas de A', !leaks(planB.json ?? planB.text))
+
+// A en el directorio público: la política del directorio no debe dejar que B lea la fila de A.
+const secretRoom = 'Salón secreto de A'
+await call('PUT', '/api/floor-plan', A.token, { objects: [{ id: randomUUID(), kind: 'room', x: 28, y: 30, width: 1040, height: 620, label: secretRoom, roomId: null }] })
+await call('PUT', '/api/restaurant/directory', A.token, { isListed: true })
+// B guarda su plano después: su fila pasa al final de la tabla y la de A queda delante, que es cuando
+// un "SELECT … FROM restaurants" sin filtro por id devolvería la de A.
+await call('PUT', '/api/floor-plan', B.token, { objects: [{ id: randomUUID(), kind: 'room', x: 28, y: 30, width: 1040, height: 620, label: 'Salón de B', roomId: null }] })
+const ownPlanB = await call('GET', '/api/floor-plan', B.token)
+check('Plano de B no trae el de A (A listado en el directorio)', ownPlanB.status === 200 && !JSON.stringify(ownPlanB.json).includes(secretRoom))
+const pubPlanB = await call('GET', `/api/public/${B.restaurantId}/floor-plan`)
+check('Plano público de B no trae el de A (A listado)', !JSON.stringify(pubPlanB.json ?? pubPlanB.text).includes(secretRoom))
+const profileB = await call('GET', '/api/restaurant/profile', B.token)
+check('Perfil de B no muestra el nombre de A (A listado)', profileB.status === 200 && !JSON.stringify(profileB.json).includes(A.restaurantName), JSON.stringify(profileB.json))
+await call('PUT', '/api/restaurant/directory', A.token, { isListed: false })
 await denied('Reserva pública en mesa de A usando el restaurante B', 'POST', `/api/public/${B.restaurantId}/reservations`, null,
   { name: 'Intruso', phone: '3009999999', requestedAt: new Date(Date.now() + 6 * 24 * 3600 * 1000).toISOString(), partySize: 2, tableId: table.id, notes: null })
 const orderPublic = await call('POST', `/api/public/${B.restaurantId}/orders`, null,

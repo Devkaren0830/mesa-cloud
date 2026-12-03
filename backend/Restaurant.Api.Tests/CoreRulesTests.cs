@@ -303,3 +303,22 @@ public class ReservationEmailTests
         Assert.Contains("no pudo aceptar", ReservationEmails.Build("Declined", Sample(), TimeZoneInfo.Utc)!.Body);
     }
 }
+
+public class FloorPlanDefaultsTests
+{
+    [Fact]
+    public void NewRestaurant_HasOneRoomThatSerializesLikeTheEditor()
+    {
+        var plan = FloorPlanDefaults.NewRestaurant();
+
+        var room = Assert.Single(plan.Objects!);
+        Assert.Equal("room", room.Kind);
+        Assert.Equal("Salón principal", room.Label);
+        Assert.Null(room.RoomId);
+        Assert.True(room.Width > 0 && room.Height > 0);
+
+        var json = System.Text.Json.JsonSerializer.Serialize(plan, System.Text.Json.JsonSerializerOptions.Web);
+        Assert.Contains("\"kind\":\"room\"", json);
+        Assert.NotEqual(room.Id, FloorPlanDefaults.NewRestaurant().Objects![0].Id);
+    }
+}
