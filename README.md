@@ -2,6 +2,10 @@
 
 Sistema de punto de venta para un restaurante o cafetería. Incluye una aplicación web progresiva (PWA) adaptable a tabletas, una API de ASP.NET Core, persistencia en PostgreSQL, acceso por roles y actualizaciones de cocina en tiempo real mediante SignalR.
 
+**Demo en vivo:** https://mesa-cloud-web.onrender.com/ (el plan gratuito de Render se duerme; la primera carga puede tardar unos 30 s).
+
+![Pantalla de acceso de Mesa Cloud](docs/screenshots/01-acceso.jpg)
+
 ## Funciones principales
 
 - Roles de administrador, cajero/a, cocina y gerente.
